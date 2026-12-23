@@ -159,6 +159,7 @@ function reportAge(value) {
   return { hours, days: hours / 24 };
 }
 
+// Misma convención que ocs_export_equipos_120d_excel.py, validada contra esta instancia de OCS.
 function diskSizeInGb(value) {
   const sizeKb = Number(value);
   return Number.isFinite(sizeKb) && sizeKb > 0 ? `${Math.round(sizeKb / 1024 / 1024)} GB` : "";
@@ -168,7 +169,23 @@ function storageType(entry) {
   const text = `${entry.TYPE || ""} ${entry.MODEL || ""}`.toUpperCase();
   if (text.includes("NVME") || text.includes("NVM")) return "NVMe";
   if (text.includes("SSD") || text.includes("SOLID")) return "SSD";
-  return text ? "HDD" : "";
+  return text.trim() ? "HDD" : "";
+}
+
+const nonFixedStorage = /CD-?ROM|DVD|REMOVABLE|EXTRA[ÍI]BLE|USB|CARD READER|LECTOR|FLASH|FLOPPY/;
+
+// OCS lista todas las unidades (lectoras, pendrives, lectores de tarjetas). Antes se tomaba la
+// primera, que muchas veces era la lectora de DVD: capacidad vacía y tipo "HDD". Ahora se elige
+// el disco fijo de mayor tamaño.
+function primaryStorage(storages) {
+  const list = (Array.isArray(storages) ? storages : [storages])
+    .filter((entry) => entry && typeof entry === "object");
+  const fixed = list.filter((entry) => {
+    const text = `${entry.TYPE || ""} ${entry.DESCRIPTION || ""} ${entry.MODEL || ""} ${entry.NAME || ""}`.toUpperCase();
+    return Number(entry.DISKSIZE) > 0 && !nonFixedStorage.test(text);
+  });
+  fixed.sort((a, b) => Number(b.DISKSIZE) - Number(a.DISKSIZE));
+  return fixed[0] || {};
 }
 
 function validSerial(value) {
@@ -182,13 +199,18 @@ function normalizeKey(value) {
   return String(value || "").trim().toUpperCase();
 }
 
+// Hostname/activo comparable: sin espacios ni sufijo de dominio ("AR2150L012.ad.itac.com.ar" → "AR2150L012").
+function assetKey(value) {
+  return normalizeKey(value).replace(/\s+/g, "").split(".")[0];
+}
+
 function inferType(assetNumber) {
   return normalizeKey(assetNumber).startsWith("AR2150L") ? "notebook" : "cpu";
 }
 
 function normalizeOcsRecord(computerId, hardware, bios, storages, memories) {
   const biosEntry = firstRecord(bios);
-  const storageEntry = firstRecord(storages);
+  const storageEntry = primaryStorage(storages);
   const memoryList = Array.isArray(memories) ? memories : [];
   const validMemories = memoryList.filter((item) => Number(item?.CAPACITY) > 0);
   const firstMemory = firstRecord(validMemories);
@@ -234,7 +256,7 @@ function buildIndexes(records) {
   const indexes = { byOcsId: new Map(), byAsset: new Map(), bySerial: new Map() };
   for (const record of records) {
     addToIndex(indexes.byOcsId, record.ocs_id, record);
-    addToIndex(indexes.byAsset, record.asset_number, record);
+    addToIndex(indexes.byAsset, assetKey(record.asset_number), record);
     addToIndex(indexes.bySerial, validSerial(record.serial_number), record);
   }
   return indexes;
@@ -249,8 +271,8 @@ function uniqueMatch(index, value) {
 function findMatch(indexes, candidate) {
   for (const [index, value, method] of [
     [indexes.byOcsId, candidate.ocs_id, "ocs_id"],
-    [indexes.byAsset, candidate.asset_number, "asset_number"],
-    [indexes.bySerial, candidate.serial_number, "serial_number"],
+    [indexes.byAsset, assetKey(candidate.asset_number), "asset_number"],
+    [indexes.bySerial, validSerial(candidate.serial_number), "serial_number"],
   ]) {
     if (!value) continue;
     const match = uniqueMatch(index, value);
@@ -271,6 +293,8 @@ function changedData(existing, candidate) {
     const value = candidate[field];
     if (value === "" || value === null || value === undefined || Number.isNaN(value)) continue;
     if (comparable(existing[field]) === comparable(value)) continue;
+    // Mismo equipo escrito distinto (mayúsculas, sufijo de dominio): no reescribir el activo.
+    if (field === "asset_number" && assetKey(existing[field]) === assetKey(value)) continue;
     data[field] = value;
     if (auditedFields.has(field)) audit.push({ field, before: existing[field], after: value });
   }
@@ -308,7 +332,9 @@ async function updateExisting(prisma, existing, candidate, actor) {
     }));
   }
   const [record] = await prisma.$transaction(operations);
-  return { updated: true, record };
+  // Los días sin reporte cambian en cada corrida; no cuentan como "actualizado".
+  const updated = Object.keys(data).some((field) => field !== "ocs_days_without_report");
+  return { updated, record };
 }
 
 function creationData(candidate) {
@@ -323,6 +349,11 @@ function creationData(candidate) {
   };
 }
 
+function recordError(counters, details, computerId, error) {
+  counters.errors += 1;
+  if (details.errors.length < 200) details.errors.push({ computerId, message: error.message });
+}
+
 async function performSync(prisma, log, actor) {
   const counters = {
     total_ids: 0,
@@ -335,7 +366,7 @@ async function performSync(prisma, log, actor) {
     marked_outdated: 0,
     errors: 0,
   };
-  const details = { errors: [], conflicts: [], discovered: [] };
+  const details = { errors: [], conflicts: [], discovered: [], ocs_duplicates: [] };
 
   try {
     const config = ocsConfiguration();
@@ -347,73 +378,90 @@ async function performSync(prisma, log, actor) {
     counters.total_ids = ids.length;
     await prisma.ocsSyncLog.update({ where: { id: log.id }, data: { total_ids: ids.length } });
 
-    const existingRecords = await prisma.equipment.findMany();
-    const indexes = buildIndexes(existingRecords);
-    const claimedEquipmentIds = new Set();
-
+    // Fase 1: leer la sección hardware de todos los IDs.
+    const hardwareById = new Map();
     await mapWithConcurrency(ids, config.concurrency, async (computerId) => {
       try {
         const hardware = await fetchSection(config, computerId, "hardware");
         if (!hardware || typeof hardware !== "object") throw new Error("sección hardware vacía");
-        const lastDate = String(hardware.LASTDATE || "").trim();
-        const age = reportAge(lastDate);
-        const preliminary = normalizeOcsRecord(computerId, hardware, null, null, null);
-        let match = findMatch(indexes, preliminary);
+        hardwareById.set(computerId, hardware);
+      } catch (error) {
+        recordError(counters, details, computerId, error);
+        counters.processed += 1;
+      }
+    });
 
-        if (age.hours === null || age.hours > config.warningHours) {
-          counters.skipped_outdated += 1;
-          preliminary.ocs_is_outdated = true;
-          if (match.conflict) {
-            counters.deduplicated += 1;
-            if (details.conflicts.length < 100) {
-              details.conflicts.push({ computerId, asset: preliminary.asset_number, field: match.method });
-            }
-          } else if (match.record) {
-            if (claimedEquipmentIds.has(match.record.id)) {
-              counters.deduplicated += 1;
-              if (details.conflicts.length < 100) {
-                details.conflicts.push({ computerId, asset: preliminary.asset_number, field: "equipment_claimed" });
-              }
-            } else {
-              claimedEquipmentIds.add(match.record.id);
-              const result = await updateExisting(prisma, match.record, preliminary, actor);
-              if (result.updated) counters.updated += 1;
-              else counters.no_changes += 1;
-            }
-          } else {
-            if (details.discovered.length < 100) {
-              details.discovered.push({ computerId, asset: preliminary.asset_number, reason: "outdated" });
-            }
+    // Fase 2: OCS suele tener varios IDs para el mismo equipo (reinstalaciones, cambio de agente).
+    // Igual que el script de exportación a Excel, se conserva solo el reporte más reciente por
+    // hostname. Antes ganaba el que terminaba primero, y un registro viejo podía pisar al nuevo.
+    const byHost = new Map();
+    for (const [computerId, hardware] of hardwareById) {
+      const key = assetKey(hardware.NAME) || `OCS-ID:${computerId}`;
+      const time = parseOcsDate(hardware.LASTDATE)?.getTime() ?? -Infinity;
+      const previous = byHost.get(key);
+      if (!previous || time > previous.time) {
+        if (previous) {
+          counters.deduplicated += 1;
+          if (details.ocs_duplicates.length < 200) {
+            details.ocs_duplicates.push({ asset: key, kept: computerId, dropped: previous.computerId });
           }
-          counters.processed += 1;
-          return;
         }
+        byHost.set(key, { computerId, hardware, time });
+      } else {
+        counters.deduplicated += 1;
+        if (details.ocs_duplicates.length < 200) {
+          details.ocs_duplicates.push({ asset: key, kept: previous.computerId, dropped: computerId });
+        }
+      }
+    }
+    counters.processed += hardwareById.size - byHost.size;
 
-        const [biosResult, storagesResult, memoriesResult] = await Promise.allSettled([
-          fetchSection(config, computerId, "bios"),
-          fetchSection(config, computerId, "storages"),
-          fetchSection(config, computerId, "memories"),
-        ]);
-        const candidate = normalizeOcsRecord(
-          computerId,
-          hardware,
-          biosResult.status === "fulfilled" ? biosResult.value : null,
-          storagesResult.status === "fulfilled" ? storagesResult.value : null,
-          memoriesResult.status === "fulfilled" ? memoriesResult.value : null,
-        );
-        candidate.ocs_is_outdated = false;
-        match = findMatch(indexes, candidate);
+    // Fase 3: detalle completo (BIOS, discos, memorias) para todos, también los que no reportan
+    // hace más de OCS_WARNING_HOURS. Antes esos solo recibían "hardware", así que marca, modelo,
+    // serie, disco y memoria nunca se actualizaban y no podían vincularse por número de serie.
+    const candidates = [];
+    await mapWithConcurrency([...byHost.values()], config.concurrency, async ({ computerId, hardware, time }) => {
+      const [biosResult, storagesResult, memoriesResult] = await Promise.allSettled([
+        fetchSection(config, computerId, "bios"),
+        fetchSection(config, computerId, "storages"),
+        fetchSection(config, computerId, "memories"),
+      ]);
+      for (const result of [biosResult, storagesResult, memoriesResult]) {
+        if (result.status === "rejected") recordError(counters, details, computerId, result.reason);
+      }
+      const candidate = normalizeOcsRecord(
+        computerId,
+        hardware,
+        biosResult.status === "fulfilled" ? biosResult.value : null,
+        storagesResult.status === "fulfilled" ? storagesResult.value : null,
+        memoriesResult.status === "fulfilled" ? memoriesResult.value : null,
+      );
+      const age = reportAge(candidate.ocs_lastdate);
+      candidate.ocs_is_outdated = age.hours === null || age.hours > config.warningHours;
+      if (candidate.ocs_is_outdated) counters.skipped_outdated += 1;
+      candidates.push({ candidate, time });
+    });
 
+    // Fase 4: vincular y actualizar en orden determinista, del reporte más reciente al más viejo.
+    candidates.sort((a, b) => b.time - a.time || a.candidate.ocs_id - b.candidate.ocs_id);
+    const existingRecords = await prisma.equipment.findMany();
+    const indexes = buildIndexes(existingRecords);
+    const claimedEquipmentIds = new Set();
+
+    for (const { candidate } of candidates) {
+      const computerId = candidate.ocs_id;
+      try {
+        const match = findMatch(indexes, candidate);
         if (match.conflict) {
           counters.deduplicated += 1;
-          if (details.conflicts.length < 100) {
+          if (details.conflicts.length < 200) {
             details.conflicts.push({ computerId, asset: candidate.asset_number, serial: candidate.serial_number, field: match.method });
           }
         } else if (match.record) {
           if (claimedEquipmentIds.has(match.record.id)) {
             counters.deduplicated += 1;
-            if (details.conflicts.length < 100) {
-              details.conflicts.push({ computerId, asset: candidate.asset_number, field: "equipment_claimed" });
+            if (details.conflicts.length < 200) {
+              details.conflicts.push({ computerId, asset: candidate.asset_number, field: "equipment_claimed", method: match.method });
             }
           } else {
             claimedEquipmentIds.add(match.record.id);
@@ -421,31 +469,33 @@ async function performSync(prisma, log, actor) {
             if (result.updated) counters.updated += 1;
             else counters.no_changes += 1;
             addToIndex(indexes.byOcsId, candidate.ocs_id, result.record);
-            addToIndex(indexes.byAsset, result.record.asset_number, result.record);
-            addToIndex(indexes.bySerial, result.record.serial_number, result.record);
+            addToIndex(indexes.byAsset, assetKey(result.record.asset_number), result.record);
+            addToIndex(indexes.bySerial, validSerial(result.record.serial_number), result.record);
           }
-        } else if (config.createMissing) {
+        } else if (config.createMissing && !candidate.ocs_is_outdated) {
           const created = await prisma.equipment.create({ data: creationData(candidate) });
           counters.created += 1;
+          claimedEquipmentIds.add(created.id);
           addToIndex(indexes.byOcsId, created.ocs_id, created);
-          addToIndex(indexes.byAsset, created.asset_number, created);
-          addToIndex(indexes.bySerial, created.serial_number, created);
-        } else {
-          if (details.discovered.length < 100) {
-            details.discovered.push({ computerId, asset: candidate.asset_number, serial: candidate.serial_number });
-          }
-        }
-        counters.processed += 1;
-
-        if (counters.processed % 25 === 0) {
-          await prisma.ocsSyncLog.update({ where: { id: log.id }, data: counters });
+          addToIndex(indexes.byAsset, assetKey(created.asset_number), created);
+          addToIndex(indexes.bySerial, validSerial(created.serial_number), created);
+        } else if (details.discovered.length < 500) {
+          details.discovered.push({
+            computerId,
+            asset: candidate.asset_number,
+            serial: candidate.serial_number,
+            lastdate: candidate.ocs_lastdate,
+            ...(candidate.ocs_is_outdated ? { reason: "outdated" } : {}),
+          });
         }
       } catch (error) {
-        counters.errors += 1;
-        counters.processed += 1;
-        if (details.errors.length < 100) details.errors.push({ computerId, message: error.message });
+        recordError(counters, details, computerId, error);
       }
-    });
+      counters.processed += 1;
+      if (counters.processed % 25 === 0) {
+        await prisma.ocsSyncLog.update({ where: { id: log.id }, data: counters });
+      }
+    }
 
     const linkedRecords = await prisma.equipment.findMany({ where: { ocs_id: { not: null } } });
     for (const record of linkedRecords) {

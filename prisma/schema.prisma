@@ -110,7 +110,7 @@ model Equipment {
   ocs_days_without_report Float?
   auto_baja_previous_status String?
   auto_baja_at            String?
-  ocs_first_user          String?
+  ocs_return_user         String?
   created_date            DateTime             @default(now())
   updated_date            DateTime             @updatedAt
   created_by              String?

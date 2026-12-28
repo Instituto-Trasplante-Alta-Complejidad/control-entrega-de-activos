@@ -112,6 +112,8 @@ function ocsConfiguration() {
     dedupeEquipment: process.env.OCS_DEDUPE_EQUIPMENT !== "false",
     // Alta automática: solo equipos con nombre de inventario que reportaron hace poco (los demás
     // pasarían a baja enseguida). Evita dar de alta servidores, VMs o nombres temporales.
+    itGroup: process.env.APP_ADMIN_GROUP || "/ARR-ITAC-IT",
+    itUsers: String(process.env.OCS_IT_USERS || "").split(",").map(normalizeUser).filter(Boolean),
     createNamePattern: new RegExp(process.env.OCS_CREATE_NAME_PATTERN || "^AR2150[LD]\\d+$", "i"),
   };
 }
@@ -255,7 +257,10 @@ function normalizeOcsRecord(computerId, hardware, bios, storages, memories) {
   const memoryList = Array.isArray(memories) ? memories : [];
   const validMemories = memoryList.filter((item) => Number(item?.CAPACITY) > 0);
   const firstMemory = firstRecord(validMemories);
-  const memoryMb = Number(hardware.MEMORY);
+  // RAM instalada = suma de los módulos. hardware.MEMORY es la RAM visible para Windows (resta lo
+  // reservado para el video integrado: 8 GB aparecen como 6991 MB) y se usa solo si no hay módulos.
+  const installedMb = validMemories.reduce((sum, item) => sum + Number(item.CAPACITY), 0);
+  const memoryMb = installedMb > 0 ? installedMb : Number(hardware.MEMORY);
   const memorySpeed = Number(firstMemory.SPEED);
   const assetNumber = String(hardware.NAME || "").trim();
   const lastDate = String(hardware.LASTDATE || "").trim();
@@ -273,7 +278,7 @@ function normalizeOcsRecord(computerId, hardware, bios, storages, memories) {
     processor_model: String(hardware.PROCESSORT || "").replace(/\s+/g, " ").trim(),
     storage_capacity: diskSizeInGb(storageEntry.DISKSIZE),
     storage_type: storageType(storageEntry),
-    ram_amount: Number.isFinite(memoryMb) && memoryMb > 0 ? `${Math.round(memoryMb / 1024)} GB` : "",
+    ram_amount: ramLabel(memoryMb, installedMb > 0),
     ram_slots: validMemories.length || undefined,
     ram_speed: Number.isFinite(memorySpeed) && memorySpeed > 0 ? `${memorySpeed} MHz` : "",
     ram_generation: generation,
@@ -387,9 +392,41 @@ async function updateExisting(prisma, existing, candidate, actor) {
   return { updated, record };
 }
 
+const STANDARD_RAM_GB = [1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 32, 48, 64, 96, 128];
+
+function ramLabel(megabytes, fromModules) {
+  if (!Number.isFinite(megabytes) || megabytes <= 0) return "";
+  const gb = megabytes / 1024;
+  if (fromModules) return `${Math.round(gb)} GB`;
+  // Sin módulos: la RAM visible queda por debajo de la instalada; se toma el tamaño estándar siguiente.
+  return `${STANDARD_RAM_GB.find((size) => size >= gb - 0.05) || Math.round(gb)} GB`;
+}
+
 // Usuario de OCS comparable: sin dominio ("ITAC\\juan" o "juan@itac" -> "juan"), en minúsculas.
 function normalizeUser(value) {
   return String(value || "").trim().toLowerCase().split("\\").pop().split("@")[0].trim();
+}
+
+// Usuarios de Sistemas: cuentas "adm.*", miembros del grupo de IT en AD que entraron a la app (su
+// usuario de AD llega por Keycloak en cada ingreso y queda en app_user) y la lista OCS_IT_USERS.
+const RETURNED_MARKER = "__devuelto__";
+
+async function loadItUsers(prisma, config) {
+  const users = new Set(config.itUsers);
+  const appUsers = await prisma.appUser.findMany({ select: { displayName: true, groups: true } });
+  for (const user of appUsers) {
+    const groups = Array.isArray(user.groups) ? user.groups : [];
+    if (groups.includes(config.itGroup)) {
+      const name = normalizeUser(user.displayName);
+      if (name) users.add(name);
+    }
+  }
+  return users;
+}
+
+function isItUser(user, itUsers) {
+  const name = normalizeUser(user);
+  return Boolean(name) && (name.startsWith("adm.") || itUsers.has(name));
 }
 
 function canAutoCreate(candidate, config) {
@@ -399,36 +436,39 @@ function canAutoCreate(candidate, config) {
   return age.days !== null && age.days <= maxDays;
 }
 
-function creationData(candidate) {
+// Equipo nuevo: si su usuario de OCS no es de Sistemas, ya está entregado y entra como asignado.
+function creationData(candidate, itUsers = new Set()) {
   const data = { ...candidate };
+  const deliveredTo = normalizeUser(candidate.username) && !isItUser(candidate.username, itUsers) ? candidate.username : null;
   // El último usuario solo se guarda en notebooks (en puestos fijos cambia todo el tiempo).
   if (data.type !== "notebook") delete data.username;
   return {
     ...data,
-    ocs_first_user: normalizeUser(candidate.username) || null,
+    ...(deliveredTo ? { assigned_to: deliveredTo } : {}),
+    ocs_return_user: null,
     asset_number: candidate.asset_number || `OCS-${candidate.ocs_id}`,
     type: candidate.type || "cpu",
     brand: candidate.brand || "Sin datos",
     model: candidate.model || "Sin datos",
     serial_number: candidate.serial_number || "S/N",
-    status: "disponible",
+    status: deliveredTo ? "asignado" : "disponible",
   };
 }
 
-// Asignación automática: el primer usuario que informa OCS suele ser alguien de Sistemas. Si el
-// equipo está disponible y OCS informa otro usuario, es porque se entregó: pasa a asignado.
-async function applyAutoAssign(prisma, record, candidate, actor, details) {
+// Asignación automática: un equipo disponible que informa un usuario que no es de Sistemas ya se
+// entregó y pasa a asignado. Tras una devolución se ignora al usuario que lo devolvió.
+async function applyAutoAssign(prisma, record, candidate, actor, details, itUsers) {
   const current = normalizeUser(candidate.username);
   if (!current) return;
-  const first = normalizeUser(record.ocs_first_user);
-  if (!first) {
-    await prisma.equipment.update({ where: { id: record.id }, data: { ocs_first_user: current } });
+  if (record.ocs_return_user === RETURNED_MARKER) {
+    await prisma.equipment.update({ where: { id: record.id }, data: { ocs_return_user: current } });
     return;
   }
-  if (String(record.status || "").toLowerCase() !== "disponible" || current === first) return;
+  if (String(record.status || "").toLowerCase() !== "disponible" || isItUser(current, itUsers)) return;
+  if (normalizeUser(record.ocs_return_user) === current) return;
   const assignedTo = record.assigned_to || candidate.username;
   await prisma.$transaction([
-    prisma.equipment.update({ where: { id: record.id }, data: { status: "asignado", assigned_to: assignedTo } }),
+    prisma.equipment.update({ where: { id: record.id }, data: { status: "asignado", assigned_to: assignedTo, ocs_return_user: null } }),
     prisma.equipmentChangeLog.create({
       data: {
         equipment_id: record.id,
@@ -443,7 +483,7 @@ async function applyAutoAssign(prisma, record, candidate, actor, details) {
     }),
   ]);
   if (details.auto_assigned.length < 500) {
-    details.auto_assigned.push({ asset: record.asset_number, from_user: first, to_user: current, assigned_to: assignedTo });
+    details.auto_assigned.push({ asset: record.asset_number, user: current, assigned_to: assignedTo });
   }
 }
 
@@ -545,6 +585,7 @@ async function performSync(prisma, log, actor) {
     if (config.dedupeEquipment) {
       details.equipment_duplicates = await removeDuplicateEquipment(prisma, actor);
     }
+    const itUsers = await loadItUsers(prisma, config);
     const existingRecords = await prisma.equipment.findMany();
     const indexes = buildIndexes(existingRecords);
     const claimedEquipmentIds = new Set();
@@ -569,16 +610,16 @@ async function performSync(prisma, log, actor) {
             const result = await updateExisting(prisma, match.record, candidate, actor);
             if (result.updated) counters.updated += 1;
             else counters.no_changes += 1;
-            await applyAutoAssign(prisma, result.record, candidate, actor, details);
+            await applyAutoAssign(prisma, result.record, candidate, actor, details, itUsers);
             addToIndex(indexes.byOcsId, candidate.ocs_id, result.record);
             addToIndex(indexes.byAsset, assetKey(result.record.asset_number), result.record);
             addToIndex(indexes.bySerial, validSerial(result.record.serial_number), result.record);
           }
         } else if (canAutoCreate(candidate, config)) {
-          const created = await prisma.equipment.create({ data: creationData(candidate) });
+          const created = await prisma.equipment.create({ data: creationData(candidate, itUsers) });
           counters.created += 1;
           if (details.created.length < 500) {
-            details.created.push({ computerId, asset: created.asset_number, serial: created.serial_number, user: created.ocs_first_user });
+            details.created.push({ computerId, asset: created.asset_number, serial: created.serial_number, status: created.status, user: candidate.username });
           }
           claimedEquipmentIds.add(created.id);
           addToIndex(indexes.byOcsId, created.ocs_id, created);
@@ -1038,7 +1079,7 @@ export async function createEquipmentFromOcs(prisma, { asset, serial }, actor) {
   candidate.ocs_is_outdated = age.hours === null || age.hours > config.warningHours;
   if (candidate.storage_type === null) delete candidate.storage_type;
 
-  const created = await prisma.equipment.create({ data: creationData(candidate) });
+  const created = await prisma.equipment.create({ data: creationData(candidate, await loadItUsers(prisma, config)) });
   await prisma.auditLog.create({
     data: {
       usuario_email: actor,

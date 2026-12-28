@@ -3,14 +3,14 @@ const commonFields = ["id", "created_date", "updated_date", "created_by", "creat
 const protectedWritableFields = {
   Delivery: new Set(["status", "acceptance_date"]),
   // Los administra la sincronización OCS (baja automática); se pueden leer, no escribir.
-  Equipment: new Set(["auto_baja_previous_status", "auto_baja_at", "ocs_first_user"]),
+  Equipment: new Set(["auto_baja_previous_status", "auto_baja_at", "ocs_return_user"]),
 };
 
 const definitions = {
   AuditLog: ["usuario_email", "usuario_nombre", "accion", "entidad", "entidad_id", "entidad_label", "valor_anterior", "valor_nuevo", "observacion", "fecha"],
   ComponentStock: ["categoria", "tipo", "codigo", "marca", "modelo", "capacidad", "compatibilidad", "cantidad_actual", "cantidad_minima", "proveedor", "ubicacion", "notas", "estado"],
   Delivery: ["equipment_id", "recipient_name", "recipient_email", "recipient_dni", "recipient_address", "recipient_city", "department", "delivery_date", "equipment_type", "equipment_brand", "equipment_model", "equipment_serial", "equipment_asset", "status", "acceptance_date", "document_url", "document_name"],
-  Equipment: ["asset_number", "type", "subtype", "brand", "model", "serial_number", "status", "user_type", "assigned_to", "username", "department", "sede_id", "plano_id", "ubicacion_detalle", "delivery_date", "comments", "peripherals_mouse", "peripherals_keyboard", "peripherals_monitor", "peripherals_camera", "processor_model", "storage_capacity", "storage_type", "ram_amount", "ram_slots", "ram_speed", "ram_generation", "ram_format", "operating_system", "ocs_id", "ocs_lastdate", "ocs_is_outdated", "ocs_days_without_report", "auto_baja_previous_status", "auto_baja_at", "ocs_first_user"],
+  Equipment: ["asset_number", "type", "subtype", "brand", "model", "serial_number", "status", "user_type", "assigned_to", "username", "department", "sede_id", "plano_id", "ubicacion_detalle", "delivery_date", "comments", "peripherals_mouse", "peripherals_keyboard", "peripherals_monitor", "peripherals_camera", "processor_model", "storage_capacity", "storage_type", "ram_amount", "ram_slots", "ram_speed", "ram_generation", "ram_format", "operating_system", "ocs_id", "ocs_lastdate", "ocs_is_outdated", "ocs_days_without_report", "auto_baja_previous_status", "auto_baja_at", "ocs_return_user"],
   EquipmentChangeLog: ["equipment_id", "asset_number", "field_name", "old_value", "new_value", "source", "ocs_lastdate", "ticket_id"],
   MapaPlano: ["sede_id", "nombre", "imagen_url", "imagen_path", "orden"],
   MapaPunto: ["sede_id", "plano_id", "equipo_id", "items", "x", "y", "observacion"],

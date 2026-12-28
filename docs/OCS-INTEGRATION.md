@@ -71,6 +71,72 @@ Las coincidencias ambiguas se omiten y se registran como advertencias.
   `^AR2150[LD]\d+$`) y haya reportado dentro del plazo de baja (60 días). Los
   demás se informan como descubiertos. Desde Nueva entrega también se puede dar de
   alta un equipo puntual desde OCS.
+- **Usuarios de Sistemas:** cuentas `adm.*`, miembros del grupo de IT en AD
+  (`APP_ADMIN_GROUP`, `/ARR-ITAC-IT`) que entraron alguna vez a Activos (Keycloak
+  informa su usuario de AD en cada ingreso) y la lista `OCS_IT_USERS`.
+- **Alta con usuario:** si el usuario que informa OCS para un equipo nuevo no es de
+  Sistemas, el equipo ya está entregado y se da de alta como `asignado` a ese usuario.
+- **Asignación:** un equipo `disponible` que informa un usuario que no es de Sistemas
+  pasa a `asignado` (queda en `equipment_change_log`).
+- **Devoluciones:** cuando un equipo vuelve a `disponible` a mano, se anota el usuario
+  que informa OCS en ese momento (`ocs_return_user`) y no se le reasigna; se asigna
+  recién cuando aparece otra persona.
+
+## RAM
+
+Se informa la RAM instalada: la suma de los módulos (`memories`). `hardware.MEMORY`
+es la RAM visible para Windows, que descuenta la memoria de video integrada (un
+equipo de 8 GB aparece con 6991 MB), y solo se usa si OCS no trae módulos.
+
+## Fichas duplicadas
+
+Antes de vincular, cada sincronización busca fichas de la app que representen el
+mismo equipo: mismo número de activo (sin distinguir mayúsculas ni sufijo de
+dominio) o mismo ID de OCS. Se conserva la que reportó a OCS más recientemente;
+las demás se borran, pasando antes su historial de cambios y sus puntos de mapa
+a la ficha que queda, con constancia en `audit_log` (`borrado_duplicado_ocs`,
+con los datos de la ficha borrada). Una ficha duplicada con entregas nunca se
+borra: queda informada en `ocs_sync_log.error_details` (`equipment_duplicates`)
+para resolverla a mano. El número de serie no se usa para esto. Se desactiva
+con `OCS_DEDUPE_EQUIPMENT=false`.
+
+## Baja y borrado automáticos
+
+Se aplican al final de cada sincronización, solo a equipos vinculados a OCS:
+
+- **más de 60 días sin reportar** (`OCS_BAJA_AFTER_DAYS`): el equipo pasa a
+  `baja` y se guarda su estado anterior en `auto_baja_previous_status`;
+- **vuelve a reportar** después de una baja automática: recupera su estado
+  anterior. Las bajas manuales nunca se revierten, y un cambio manual de estado
+  anula la baja automática;
+- **más de 365 días sin reportar** (`OCS_DELETE_AFTER_DAYS`): el equipo se
+  borra si no tiene entregas asociadas, y queda constancia en `audit_log`
+  (`borrado_automatico_ocs`). Si tiene entregas, queda en `baja` para conservar
+  el historial de contratos.
+
+Un equipo sin fecha de reporte, o cuya ficha comparte activo o ID de OCS con otra, no se da de baja ni se borra. Si en una corrida
+falla la lectura de más del 10 % de los equipos, no se aplica ninguna de estas
+reglas. El detalle de cada corrida queda en `ocs_sync_log.error_details`
+(`lifecycle`). Cada regla se desactiva con el valor `0`.
+
+## Asociación segura
+
+El orden de asociación es:
+
+1. identificador OCS;
+2. hostname/número de activo único;
+3. número de serie válido y único.
+
+Las coincidencias ambiguas se omiten y se registran como advertencias.
+
+## Alta y asignación automáticas
+
+- **Alta:** con `OCS_CREATE_MISSING=true` (valor en `compose.yml`), un equipo que
+  aparece en OCS y no está en la app se da de alta como `disponible`, siempre que
+  su nombre sea de inventario (`OCS_CREATE_NAME_PATTERN`, por defecto
+  `^AR2150[LD]\d+$`) y haya reportado dentro del plazo de baja (60 días). Los
+  demás se informan como descubiertos. Desde Nueva entrega también se puede dar de
+  alta un equipo puntual desde OCS.
 - **Primer usuario:** al dar de alta un equipo se guarda el primer usuario que
   informa OCS (`ocs_first_user`, normalmente alguien de Sistemas).
 - **Asignación:** si un equipo `disponible` informa otro usuario, pasa a `asignado`

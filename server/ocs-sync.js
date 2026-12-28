@@ -110,6 +110,9 @@ function ocsConfiguration() {
     // Si falla la lectura de demasiados equipos, no se aplican bajas ni borrados en esa corrida.
     maxErrorRatioForLifecycle: 0.1,
     dedupeEquipment: process.env.OCS_DEDUPE_EQUIPMENT !== "false",
+    // Alta automática: solo equipos con nombre de inventario que reportaron hace poco (los demás
+    // pasarían a baja enseguida). Evita dar de alta servidores, VMs o nombres temporales.
+    createNamePattern: new RegExp(process.env.OCS_CREATE_NAME_PATTERN || "^AR2150[LD]\\d+$", "i"),
   };
 }
 
@@ -384,9 +387,25 @@ async function updateExisting(prisma, existing, candidate, actor) {
   return { updated, record };
 }
 
+// Usuario de OCS comparable: sin dominio ("ITAC\\juan" o "juan@itac" -> "juan"), en minúsculas.
+function normalizeUser(value) {
+  return String(value || "").trim().toLowerCase().split("\\").pop().split("@")[0].trim();
+}
+
+function canAutoCreate(candidate, config) {
+  if (!config.createMissing || !config.createNamePattern.test(assetKey(candidate.asset_number))) return false;
+  const age = reportAge(candidate.ocs_lastdate);
+  const maxDays = config.bajaAfterDays > 0 ? config.bajaAfterDays : 60;
+  return age.days !== null && age.days <= maxDays;
+}
+
 function creationData(candidate) {
+  const data = { ...candidate };
+  // El último usuario solo se guarda en notebooks (en puestos fijos cambia todo el tiempo).
+  if (data.type !== "notebook") delete data.username;
   return {
-    ...candidate,
+    ...data,
+    ocs_first_user: normalizeUser(candidate.username) || null,
     asset_number: candidate.asset_number || `OCS-${candidate.ocs_id}`,
     type: candidate.type || "cpu",
     brand: candidate.brand || "Sin datos",
@@ -394,6 +413,38 @@ function creationData(candidate) {
     serial_number: candidate.serial_number || "S/N",
     status: "disponible",
   };
+}
+
+// Asignación automática: el primer usuario que informa OCS suele ser alguien de Sistemas. Si el
+// equipo está disponible y OCS informa otro usuario, es porque se entregó: pasa a asignado.
+async function applyAutoAssign(prisma, record, candidate, actor, details) {
+  const current = normalizeUser(candidate.username);
+  if (!current) return;
+  const first = normalizeUser(record.ocs_first_user);
+  if (!first) {
+    await prisma.equipment.update({ where: { id: record.id }, data: { ocs_first_user: current } });
+    return;
+  }
+  if (String(record.status || "").toLowerCase() !== "disponible" || current === first) return;
+  const assignedTo = record.assigned_to || candidate.username;
+  await prisma.$transaction([
+    prisma.equipment.update({ where: { id: record.id }, data: { status: "asignado", assigned_to: assignedTo } }),
+    prisma.equipmentChangeLog.create({
+      data: {
+        equipment_id: record.id,
+        asset_number: record.asset_number,
+        field_name: "status",
+        old_value: record.status || "disponible",
+        new_value: "asignado",
+        source: "ocs",
+        ocs_lastdate: candidate.ocs_lastdate,
+        created_by: actor,
+      },
+    }),
+  ]);
+  if (details.auto_assigned.length < 500) {
+    details.auto_assigned.push({ asset: record.asset_number, from_user: first, to_user: current, assigned_to: assignedTo });
+  }
 }
 
 function recordError(counters, details, computerId, error) {
@@ -413,7 +464,7 @@ async function performSync(prisma, log, actor) {
     marked_outdated: 0,
     errors: 0,
   };
-  const details = { errors: [], conflicts: [], discovered: [], ocs_duplicates: [] };
+  const details = { errors: [], conflicts: [], discovered: [], ocs_duplicates: [], created: [], auto_assigned: [] };
 
   try {
     const config = ocsConfiguration();
@@ -518,13 +569,17 @@ async function performSync(prisma, log, actor) {
             const result = await updateExisting(prisma, match.record, candidate, actor);
             if (result.updated) counters.updated += 1;
             else counters.no_changes += 1;
+            await applyAutoAssign(prisma, result.record, candidate, actor, details);
             addToIndex(indexes.byOcsId, candidate.ocs_id, result.record);
             addToIndex(indexes.byAsset, assetKey(result.record.asset_number), result.record);
             addToIndex(indexes.bySerial, validSerial(result.record.serial_number), result.record);
           }
-        } else if (config.createMissing && !candidate.ocs_is_outdated) {
+        } else if (canAutoCreate(candidate, config)) {
           const created = await prisma.equipment.create({ data: creationData(candidate) });
           counters.created += 1;
+          if (details.created.length < 500) {
+            details.created.push({ computerId, asset: created.asset_number, serial: created.serial_number, user: created.ocs_first_user });
+          }
           claimedEquipmentIds.add(created.id);
           addToIndex(indexes.byOcsId, created.ocs_id, created);
           addToIndex(indexes.byAsset, assetKey(created.asset_number), created);
@@ -923,9 +978,9 @@ export async function runOcsSync(prisma, actor = "scheduled") {
 }
 
 
-// Da de alta en la app un equipo que existe en OCS pero no en el inventario (la sincronización no
-// crea equipos solos: OCS_CREATE_MISSING=false). Se usa desde Nueva entrega cuando el PDF nombra un
-// equipo que todavía no está cargado. Busca el ID de OCS en los "descubiertos" de la última
+// Da de alta en la app un equipo que existe en OCS pero no en el inventario. La sincronización da de
+// alta sola los equipos nuevos con nombre de inventario; esto cubre lo que todavía no sincronizó o
+// lo que no cumple esa regla. Se usa desde Nueva entrega cuando el PDF nombra un equipo que no está. Busca el ID de OCS en los "descubiertos" de la última
 // sincronización y, si no está, recorre OCS por hostname o serie. Si OCS tiene varios registros del
 // mismo equipo, usa el de reporte más reciente.
 export async function createEquipmentFromOcs(prisma, { asset, serial }, actor) {

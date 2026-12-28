@@ -239,6 +239,9 @@ app.patch("/api/entities/:entity/:id", requireAdmin, asyncRoute(async (req, res)
     if (current && current.status !== data.status) {
       data.auto_baja_previous_status = null;
       data.auto_baja_at = null;
+      // Vuelve a disponible (p. ej., una devolución): la próxima sincronización toma el usuario
+      // actual de OCS como punto de partida, para no reasignarlo solo a quien lo devolvió.
+      if (data.status === "disponible") data.ocs_first_user = null;
     }
   }
   const updated = await prisma[definition.delegateName].update({ where: { id: req.params.id }, data });

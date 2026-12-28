@@ -139,6 +139,8 @@ export default function NewDelivery() {
         delivery_date: fields.delivery_date || current.delivery_date,
       }));
       if (data.equipment) setSelectedEquipmentId(data.equipment.id);
+      // El equipo no está en la app: se intenta darlo de alta desde OCS sin que haga falta tocar nada.
+      else if (data.recognized && (fields.equipment_asset || fields.equipment_serial)) await createFromOcs(fields);
     } catch (error) {
       toast({ title: "No se pudo leer el PDF", description: error.message, variant: "destructive" });
     } finally {
@@ -147,12 +149,12 @@ export default function NewDelivery() {
     }
   };
 
-  const createFromOcs = async () => {
+  const createFromOcs = async (fields = extraction?.fields || {}) => {
     setCreatingFromOcs(true);
     try {
       const { data } = await api.functions.invoke("createEquipmentFromOcs", {
-        asset: extraction?.fields?.equipment_asset || "",
-        serial: extraction?.fields?.equipment_serial || "",
+        asset: fields.equipment_asset || "",
+        serial: fields.equipment_serial || "",
       });
       setExtraction((current) => ({ ...current, equipment: data.equipment, matchedBy: "ocs" }));
       setSelectedEquipmentId(data.equipment.id);
@@ -266,7 +268,7 @@ export default function NewDelivery() {
               <ExtractionSummary
                 extraction={extraction}
                 equipment={extraction.equipment}
-                onCreateFromOcs={createFromOcs}
+                onCreateFromOcs={() => createFromOcs()}
                 creatingFromOcs={creatingFromOcs}
               />
             )}

@@ -6,7 +6,7 @@ La aplicación consulta directamente la API de OCS Inventory y actualiza los
 datos técnicos del inventario. No depende del archivo Excel que se utilizaba
 para la exportación manual.
 
-La sincronización se ejecuta automáticamente cada 24 horas y también puede
+La sincronización se ejecuta automáticamente cada hora (`OCS_SYNC_INTERVAL_HOURS`) y también puede
 iniciarse desde el dashboard por un administrador.
 
 ## Datos que OCS puede actualizar
@@ -61,13 +61,26 @@ El orden de asociación es:
 2. hostname/número de activo único;
 3. número de serie válido y único.
 
-Las coincidencias ambiguas se omiten y se registran como advertencias. Por
-defecto `OCS_CREATE_MISSING=false`: un equipo que existe solamente en OCS se
-informa como descubierto, pero no se crea automáticamente.
+Las coincidencias ambiguas se omiten y se registran como advertencias.
+
+## Alta y asignación automáticas
+
+- **Alta:** con `OCS_CREATE_MISSING=true` (valor en `compose.yml`), un equipo que
+  aparece en OCS y no está en la app se da de alta como `disponible`, siempre que
+  su nombre sea de inventario (`OCS_CREATE_NAME_PATTERN`, por defecto
+  `^AR2150[LD]\d+$`) y haya reportado dentro del plazo de baja (60 días). Los
+  demás se informan como descubiertos. Desde Nueva entrega también se puede dar de
+  alta un equipo puntual desde OCS.
+- **Primer usuario:** al dar de alta un equipo se guarda el primer usuario que
+  informa OCS (`ocs_first_user`, normalmente alguien de Sistemas).
+- **Asignación:** si un equipo `disponible` informa otro usuario, pasa a `asignado`
+  (a ese usuario, si no tenía a quién). Queda en `equipment_change_log`.
+- Cuando un equipo vuelve a `disponible` a mano (devolución), el usuario actual pasa
+  a ser el nuevo punto de partida.
 
 ## Frecuencia y alertas
 
-- sincronización: cada 24 horas;
+- sincronización: cada hora;
 - alerta OCS: más de 24 horas sin reporte;
 - alerta OCS crítica: más de 7 días sin reporte;
 - reporte específico: más de 30 días sin reporte;

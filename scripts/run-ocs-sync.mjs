@@ -18,6 +18,13 @@ try {
         return undefined;
       }
     })(),
+    auto_assigned: (() => {
+      try {
+        return (JSON.parse(result.error_details || "{}").auto_assigned || []).length;
+      } catch {
+        return undefined;
+      }
+    })(),
     lifecycle: (() => {
       try {
         const lifecycle = JSON.parse(result.error_details || "{}").lifecycle || {};

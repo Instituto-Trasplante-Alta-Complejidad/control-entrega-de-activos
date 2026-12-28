@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -33,12 +33,12 @@ export default function ComponentDelivery({ onSuccess }) {
 
   const { data: equipment = [] } = useQuery({
     queryKey: ["equipment"],
-    queryFn: () => base44.entities.Equipment.list("asset_number", 500),
+    queryFn: () => api.entities.Equipment.list("asset_number", 500),
   });
 
   const { data: stockItems = [] } = useQuery({
     queryKey: ["component-stock"],
-    queryFn: () => base44.entities.ComponentStock.list("codigo", 500),
+    queryFn: () => api.entities.ComponentStock.list("codigo", 500),
   });
 
   const searchResults = equipSearch.length >= 2
@@ -77,8 +77,8 @@ export default function ComponentDelivery({ onSuccess }) {
       // Descontar componente instalado
       if ((action === "instalar" || action === "intercambiar") && installStockId && selectedInstallStock) {
         const nuevaCant = selectedInstallStock.cantidad_actual - installQtyN;
-        await base44.entities.ComponentStock.update(selectedInstallStock.id, { cantidad_actual: nuevaCant });
-        await base44.entities.StockMovement.create({
+        await api.entities.ComponentStock.update(selectedInstallStock.id, { cantidad_actual: nuevaCant });
+        await api.entities.StockMovement.create({
           component_stock_id: selectedInstallStock.id,
           codigo: selectedInstallStock.codigo,
           tipo_movimiento: "instalacion",
@@ -101,7 +101,7 @@ export default function ComponentDelivery({ onSuccess }) {
           updates.storage_type = installType;
         }
         if (Object.keys(updates).length > 0) {
-          await base44.entities.Equipment.update(selectedEquip.id, updates);
+          await api.entities.Equipment.update(selectedEquip.id, updates);
         }
       }
 
@@ -112,8 +112,8 @@ export default function ComponentDelivery({ onSuccess }) {
           const existing = stockItems.find((s) => s.codigo === removeDesc && s.categoria === "PC");
           if (existing) {
             const nuevaCant = existing.cantidad_actual + removeQtyN;
-            await base44.entities.ComponentStock.update(existing.id, { cantidad_actual: nuevaCant });
-            await base44.entities.StockMovement.create({
+            await api.entities.ComponentStock.update(existing.id, { cantidad_actual: nuevaCant });
+            await api.entities.StockMovement.create({
               component_stock_id: existing.id,
               codigo: existing.codigo,
               tipo_movimiento: "retiro",
@@ -132,7 +132,7 @@ export default function ComponentDelivery({ onSuccess }) {
           // Dar de baja
           const existing = stockItems.find((s) => s.codigo === removeDesc && s.categoria === "PC");
           if (existing) {
-            await base44.entities.StockMovement.create({
+            await api.entities.StockMovement.create({
               component_stock_id: existing.id,
               codigo: removeDesc,
               tipo_movimiento: "baja",

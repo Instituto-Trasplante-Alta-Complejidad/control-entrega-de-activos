@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import StatCard from "@/components/dashboard/StatCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -87,12 +87,12 @@ export default function Dashboard() {
   const { isAdmin } = useCurrentUser();
   const dashboardQuery = useQuery({
     queryKey: ["inventory-dashboard"],
-    queryFn: async () => (await base44.functions.invoke("dashboard")).data,
+    queryFn: async () => (await api.functions.invoke("dashboard")).data,
     refetchInterval: (query) => query.state.data?.ocsSyncRunning ? 3_000 : false,
   });
 
   const syncMutation = useMutation({
-    mutationFn: () => base44.functions.invoke("syncOcs"),
+    mutationFn: () => api.functions.invoke("syncOcs"),
     onSuccess: () => {
       toast({ title: "Sincronización OCS iniciada", description: "El dashboard se actualizará al finalizar." });
       queryClient.invalidateQueries({ queryKey: ["inventory-dashboard"] });

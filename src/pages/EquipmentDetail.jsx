@@ -1,6 +1,6 @@
 import { useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Monitor, Cpu, HardDrive, MonitorCheck } from "lucide-react";
@@ -23,7 +23,7 @@ export default function EquipmentDetail() {
   const { data: equipment, isLoading } = useQuery({
     queryKey: ["equipment", id],
     queryFn: async () => {
-      const results = await base44.entities.Equipment.filter({ id });
+      const results = await api.entities.Equipment.filter({ id });
       return results[0] || null;
     },
   });

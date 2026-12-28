@@ -1,7 +1,7 @@
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { BellRing, FileBarChart, LayoutDashboard, Monitor, PackagePlus, FileText, LogOut, Printer, Map as MapIcon } from "lucide-react";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { withAppBasePath } from "@/lib/app-path";
 
 const navItems = [
@@ -20,7 +20,7 @@ export default function Sidebar() {
   const location = useLocation();
   const dashboardQuery = useQuery({
     queryKey: ["inventory-dashboard"],
-    queryFn: async () => (await base44.functions.invoke("dashboard")).data,
+    queryFn: async () => (await api.functions.invoke("dashboard")).data,
     staleTime: 30_000,
     refetchInterval: 60_000,
   });
@@ -63,7 +63,7 @@ export default function Sidebar() {
       </nav>
 
       <button
-        onClick={() => base44.auth.logout()}
+        onClick={() => api.auth.logout()}
         className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-all duration-200 mt-4">
         
         <LogOut className="w-4 h-4" />

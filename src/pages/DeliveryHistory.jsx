@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -23,7 +23,7 @@ export default function DeliveryHistory() {
 
   const { data: deliveries = [], isLoading } = useQuery({
     queryKey: ["deliveries"],
-    queryFn: () => base44.entities.Delivery.list("-created_date", 500),
+    queryFn: () => api.entities.Delivery.list("-created_date", 500),
   });
 
   const filtered = deliveries.filter((d) => {

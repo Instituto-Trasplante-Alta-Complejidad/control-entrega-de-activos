@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -70,7 +70,7 @@ const INITIAL_FORM = {
 
 async function logAudit({ user, accion, entidad_id, entidad_label, valor_anterior, valor_nuevo }) {
   try {
-    await base44.entities.AuditLog.create({
+    await api.entities.AuditLog.create({
       usuario_email: user?.email || "desconocido",
       usuario_nombre: user?.full_name || "",
       accion,
@@ -92,11 +92,11 @@ export default function EquipmentForm({ open, onClose, onSubmit, equipment }) {
 
   const { data: sedes = [] } = useQuery({
     queryKey: ["sedes"],
-    queryFn: () => base44.entities.Sede.list("nombre", 200),
+    queryFn: () => api.entities.Sede.list("nombre", 200),
   });
   const { data: planosSede = [] } = useQuery({
     queryKey: ["planos", form.sede_id],
-    queryFn: () => (form.sede_id ? base44.entities.MapaPlano.filter({ sede_id: form.sede_id }, "orden", 200) : []),
+    queryFn: () => (form.sede_id ? api.entities.MapaPlano.filter({ sede_id: form.sede_id }, "orden", 200) : []),
     enabled: !!form.sede_id,
   });
 

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { AlertTriangle, CalendarClock, Cpu, Download, FileBarChart, Info } from "lucide-react";
 import writeXlsxFile from "write-excel-file/browser";
 
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -51,7 +51,7 @@ function EmptyReport({ children }) {
 export default function Reports() {
   const reportsQuery = useQuery({
     queryKey: ["inventory-reports"],
-    queryFn: async () => (await base44.functions.invoke("inventoryReports")).data,
+    queryFn: async () => (await api.functions.invoke("inventoryReports")).data,
   });
 
   if (reportsQuery.isLoading) {

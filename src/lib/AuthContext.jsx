@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { withoutAppBasePath } from "@/lib/app-path";
 
 const AuthContext = createContext();
@@ -23,7 +23,7 @@ export const AuthProvider = ({ children }) => {
     try {
       setIsLoadingAuth(true);
       setAuthError(null);
-      const currentUser = await base44.auth.me();
+      const currentUser = await api.auth.me();
       setUser(currentUser);
       setIsAuthenticated(true);
     } catch (error) {
@@ -46,10 +46,10 @@ export const AuthProvider = ({ children }) => {
   const logout = (shouldRedirect = true) => {
     setUser(null);
     setIsAuthenticated(false);
-    if (shouldRedirect) base44.auth.logout();
+    if (shouldRedirect) api.auth.logout();
   };
 
-  const navigateToLogin = () => base44.auth.redirectToLogin(window.location.href);
+  const navigateToLogin = () => api.auth.redirectToLogin(window.location.href);
 
   return (
     <AuthContext.Provider value={{

@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { toast } from "@/components/ui/use-toast";
 import { AlertTriangle, Upload, Loader2, FileText } from "lucide-react";
 
@@ -128,10 +128,10 @@ export default function PlanoManager({ open, onClose, onSave, nextOrder, initial
         await page.render({ canvasContext: ctx, viewport }).promise;
         const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
         const imgFile = new File([blob], `${nombre.replace(/\s+/g, "_")}.png`, { type: "image/png" });
-        const res = await base44.integrations.Core.UploadFile({ file: imgFile });
+        const res = await api.uploadFile(imgFile);
         file_url = res.file_url;
       } else if (file) {
-        const res = await base44.integrations.Core.UploadFile({ file });
+        const res = await api.uploadFile(file);
         file_url = res.file_url;
       }
       if (file_url) {

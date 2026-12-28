@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 
@@ -10,7 +10,7 @@ export default function EquipmentSearch({ selected, onSelect }) {
 
   const { data: all = [] } = useQuery({
     queryKey: ["equipment-map-search"],
-    queryFn: () => base44.entities.Equipment.list("-updated_date", 2000),
+    queryFn: () => api.entities.Equipment.list("-updated_date", 2000),
   });
 
   const results = useMemo(() => {

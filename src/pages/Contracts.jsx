@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, FileText, Loader2, Paperclip, Search } from "lucide-react";
 
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -65,8 +65,8 @@ function DocumentActions({ delivery, isAdmin, onAttached }) {
   const inputRef = useRef(null);
   const attachMutation = useMutation({
     mutationFn: async (file) => {
-      const uploaded = await base44.integrations.Core.UploadFile({ file });
-      return base44.functions.invoke("attachDeliveryDocument", {
+      const uploaded = await api.uploadFile(file);
+      return api.functions.invoke("attachDeliveryDocument", {
         deliveryId: delivery.id,
         document_url: uploaded.file_url,
         document_name: file.name,
@@ -140,7 +140,7 @@ export default function Contracts() {
 
   const deliveriesQuery = useQuery({
     queryKey: ["deliveries"],
-    queryFn: () => base44.entities.Delivery.list("-created_date", 500),
+    queryFn: () => api.entities.Delivery.list("-created_date", 500),
   });
   const deliveries = deliveriesQuery.data || [];
 
@@ -168,7 +168,7 @@ export default function Contracts() {
   const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
 
   const updateStatusMutation = useMutation({
-    mutationFn: ({ ids, status }) => base44.functions.invoke("updateDeliveryStatus", { ids, status }),
+    mutationFn: ({ ids, status }) => api.functions.invoke("updateDeliveryStatus", { ids, status }),
     onSuccess: ({ data }) => {
       setSelectedIds(new Set());
       setPendingChange(null);
@@ -228,7 +228,7 @@ export default function Contracts() {
   const handleOpen = async (deliveryId) => {
     try {
       setDownloading(deliveryId);
-      const response = await base44.functions.invoke("generateContractPdf", { deliveryId, format: "pdf" });
+      const response = await api.functions.invoke("generateContractPdf", { deliveryId, format: "pdf" });
       if (response.data) {
         const html = typeof response.data === "string" ? response.data : JSON.stringify(response.data);
         const win = window.open("", "_blank");

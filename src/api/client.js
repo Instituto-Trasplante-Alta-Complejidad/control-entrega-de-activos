@@ -1,3 +1,5 @@
+// Cliente HTTP del backend propio (Express en /api). Mantiene la forma de uso que tenía la app
+// en Base44 (entities / functions / auth) para no reescribir las páginas.
 import { withAppBasePath } from "@/lib/app-path";
 
 async function apiRequest(path, options = {}) {
@@ -76,7 +78,7 @@ const entities = new Proxy({}, {
   },
 });
 
-export const base44 = {
+export const api = {
   entities,
   auth: {
     me: () => apiRequest("/api/auth/me"),
@@ -95,14 +97,18 @@ export const base44 = {
       });
       return { data };
     },
-  },
-  integrations: {
-    Core: {
-      async UploadFile({ file }) {
-        const body = new FormData();
-        body.append("file", file);
-        return apiRequest("/api/uploads", { method: "POST", body });
-      },
+    // Envía un archivo (multipart, campo "file") a una función del backend.
+    async upload(name, file) {
+      const body = new FormData();
+      body.append("file", file);
+      const data = await apiRequest(`/api/functions/${encodeURIComponent(name)}`, { method: "POST", body });
+      return { data };
     },
+  },
+  // Sube un archivo a /uploads y devuelve { file_url }.
+  uploadFile(file) {
+    const body = new FormData();
+    body.append("file", file);
+    return apiRequest("/api/uploads", { method: "POST", body });
   },
 };

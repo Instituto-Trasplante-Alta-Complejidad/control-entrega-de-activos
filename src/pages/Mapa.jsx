@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useSearchParams } from "react-router-dom";
 import { Loader2, Map as MapIcon } from "lucide-react";
@@ -51,22 +51,22 @@ export default function Mapa() {
 
   const sedesQ = useQuery({
     queryKey: ["sedes"],
-    queryFn: () => base44.entities.Sede.list("-updated_date", 100),
+    queryFn: () => api.entities.Sede.list("-updated_date", 100),
   });
   const planosQ = useQuery({
     queryKey: ["planos", activeSedeId],
-    queryFn: () => base44.entities.MapaPlano.filter({ sede_id: activeSedeId }, "orden", 100),
+    queryFn: () => api.entities.MapaPlano.filter({ sede_id: activeSedeId }, "orden", 100),
     enabled: !!activeSedeId,
   });
   const puntosQ = useQuery({
     queryKey: ["puntos", activePlanoId],
-    queryFn: () => base44.entities.MapaPunto.filter({ plano_id: activePlanoId }, "-updated_date", 500),
+    queryFn: () => api.entities.MapaPunto.filter({ plano_id: activePlanoId }, "-updated_date", 500),
     enabled: !!activePlanoId,
   });
   const mapDataQ = useQuery({
     queryKey: ["map-data"],
     queryFn: async () => {
-      const res = await base44.functions.invoke("getMapData", {});
+      const res = await api.functions.invoke("getMapData", {});
       return res.data;
     },
   });
@@ -74,8 +74,8 @@ export default function Mapa() {
     queryKey: ["locate-map", locateEquipoId, locateImpresoraId],
     queryFn: async () => {
       const [allPlanos, allPuntos] = await Promise.all([
-        base44.entities.MapaPlano.list("orden", 500),
-        base44.entities.MapaPunto.list("-updated_date", 3000),
+        api.entities.MapaPlano.list("orden", 500),
+        api.entities.MapaPunto.list("-updated_date", 3000),
       ]);
       const match = (p) => {
         const items = getPuntoItems(p);
@@ -144,18 +144,18 @@ export default function Mapa() {
 
   // ── Mutaciones sedes ──
   const createSede = useMutation({
-    mutationFn: (data) => base44.entities.Sede.create({ ...data, estado: "activa" }),
+    mutationFn: (data) => api.entities.Sede.create({ ...data, estado: "activa" }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["sedes"] }); toast({ title: "Sede creada" }); setSedeForm({ open: false, initial: null }); },
   });
   const updateSede = useMutation({
-    mutationFn: ({ id, data }) => base44.entities.Sede.update(id, data),
+    mutationFn: ({ id, data }) => api.entities.Sede.update(id, data),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["sedes"] }); toast({ title: "Sede actualizada" }); setSedeForm({ open: false, initial: null }); },
   });
   const deleteSede = useMutation({
     mutationFn: async (sede) => {
-      await base44.entities.MapaPunto.deleteMany({ sede_id: sede.id });
-      await base44.entities.MapaPlano.deleteMany({ sede_id: sede.id });
-      await base44.entities.Sede.delete(sede.id);
+      await api.entities.MapaPunto.deleteMany({ sede_id: sede.id });
+      await api.entities.MapaPlano.deleteMany({ sede_id: sede.id });
+      await api.entities.Sede.delete(sede.id);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["sedes"] });
@@ -167,11 +167,11 @@ export default function Mapa() {
 
   // ── Mutaciones planos ──
   const createPlano = useMutation({
-    mutationFn: (data) => base44.entities.MapaPlano.create({ sede_id: activeSedeId, ...data }),
+    mutationFn: (data) => api.entities.MapaPlano.create({ sede_id: activeSedeId, ...data }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["planos", activeSedeId] }); toast({ title: "Plano creado" }); setPlanoForm({ open: false, initial: null }); },
   });
   const updatePlano = useMutation({
-    mutationFn: ({ id, data }) => base44.entities.MapaPlano.update(id, data),
+    mutationFn: ({ id, data }) => api.entities.MapaPlano.update(id, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["planos", activeSedeId] });
       toast({ title: "Plano actualizado", description: "Los puntos conservaron su ubicación." });
@@ -180,8 +180,8 @@ export default function Mapa() {
   });
   const deletePlano = useMutation({
     mutationFn: async (planoId) => {
-      await base44.entities.MapaPunto.deleteMany({ plano_id: planoId });
-      await base44.entities.MapaPlano.delete(planoId);
+      await api.entities.MapaPunto.deleteMany({ plano_id: planoId });
+      await api.entities.MapaPlano.delete(planoId);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["planos", activeSedeId] });
@@ -193,15 +193,15 @@ export default function Mapa() {
 
   // ── Mutaciones puntos ──
   const createPunto = useMutation({
-    mutationFn: (data) => base44.entities.MapaPunto.create(data),
+    mutationFn: (data) => api.entities.MapaPunto.create(data),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["puntos", activePlanoId] }); toast({ title: "Punto creado" }); setMode("view"); },
   });
   const updatePunto = useMutation({
-    mutationFn: ({ id, data }) => base44.entities.MapaPunto.update(id, data),
+    mutationFn: ({ id, data }) => api.entities.MapaPunto.update(id, data),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["puntos", activePlanoId] }); toast({ title: "Punto actualizado" }); setMode("view"); },
   });
   const deletePunto = useMutation({
-    mutationFn: (id) => base44.entities.MapaPunto.delete(id),
+    mutationFn: (id) => api.entities.MapaPunto.delete(id),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["puntos", activePlanoId] }); toast({ title: "Punto eliminado del mapa" }); setMode("view"); },
   });
 
@@ -239,12 +239,12 @@ export default function Mapa() {
     if (prevItems && prevItems.length) {
       for (const it of prevItems) {
         if (!items.some((i) => i.tipo === it.tipo && i.id === it.id)) {
-          try { await base44.entities[ent(it.tipo)].update(it.id, { sede_id: "", plano_id: "" }); } catch {}
+          try { await api.entities[ent(it.tipo)].update(it.id, { sede_id: "", plano_id: "" }); } catch {}
         }
       }
     }
     for (const it of items) {
-      try { await base44.entities[ent(it.tipo)].update(it.id, { sede_id: sedeId, plano_id: planoId }); } catch {}
+      try { await api.entities[ent(it.tipo)].update(it.id, { sede_id: sedeId, plano_id: planoId }); } catch {}
     }
   };
 

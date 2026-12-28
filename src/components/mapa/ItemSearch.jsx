@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -11,11 +11,11 @@ export default function ItemSearch({ onAdd, excludeKeys = [] }) {
 
   const equipQ = useQuery({
     queryKey: ["equipment-map-search"],
-    queryFn: () => base44.entities.Equipment.list("-updated_date", 2000),
+    queryFn: () => api.entities.Equipment.list("-updated_date", 2000),
   });
   const printerQ = useQuery({
     queryKey: ["printers-map-search"],
-    queryFn: () => base44.entities.Printer.list("-updated_date", 500),
+    queryFn: () => api.entities.Printer.list("-updated_date", 500),
   });
 
   const all = useMemo(() => {

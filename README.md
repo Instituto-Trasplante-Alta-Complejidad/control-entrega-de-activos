@@ -1,27 +1,54 @@
 # Control de entrega de activos | ITAC
 
-Aplicación interna para gestionar inventario, entregas de equipos, impresoras,
-componentes, planos y sincronización con OCS Inventory.
+Aplicación interna de IT para el inventario de equipos, las entregas de notebooks con su
+contrato, impresoras, componentes, planos y la sincronización con OCS Inventory.
 
-La rama `migration/self-hosted` reemplaza los servicios de Base44 por una
-arquitectura administrada por ITAC:
+En producción corre en ARAPP12, en `https://apps.ad.itac.com.ar/activos/`, detrás de
+Keycloak (Active Directory) y OAuth2 Proxy. Nació en Base44 y se migró a infraestructura
+propia en octubre de 2026; ya no depende de Base44.
 
-- React + Vite para la interfaz.
-- Node.js + Express para la API.
-- PostgreSQL + Prisma para persistencia.
-- Keycloak + Active Directory mediante OAuth2 Proxy.
-- Docker Compose para ejecución en ARAPP12.
+## Ramas
 
-## Estado de la migración
+- **`main`**: la versión vigente. Es la que se despliega en ARAPP12 y sobre la que se trabaja.
+- **`base44-original`**: el código original de Base44, solo como referencia histórica.
 
-La aplicación y los datos históricos se encuentran migrados a la infraestructura
-administrada por ITAC en ARAPP12. Los archivos reales de exportación no deben
-copiarse al repositorio.
+## Stack
 
-El dashboard incluye alertas operativas y sincronización directa con OCS cada
-24 horas. La creación automática de equipos descubiertos en OCS permanece
-deshabilitada: los registros nuevos se informan en el log para evitar altas o
-duplicaciones accidentales.
+- React 18 + Vite (interfaz, en `src/`), con componentes shadcn/ui.
+- Node.js 24 + Express 5 (API, en `server/`).
+- PostgreSQL 17 + Prisma 7 (esquema y migraciones en `prisma/`).
+- Keycloak + Active Directory mediante OAuth2 Proxy; administran los miembros de `/ARR-ITAC-IT`.
+- Docker Compose (`compose.yml`) para ARAPP12.
+
+## Estructura
+
+| Ruta | Contenido |
+|---|---|
+| `src/pages/` | Una página por sección: Dashboard, Stock, Nueva entrega, Contratos, Alertas, Reportes, Mapa, Impresoras, etc. |
+| `src/api/client.js` | Cliente HTTP del backend (`api.entities`, `api.functions`, `api.uploadFile`). |
+| `server/index.js` | API: entidades genéricas, funciones (`/api/functions/*`), subidas y archivos estáticos. |
+| `server/auth.js` | Identidad desde los encabezados de OAuth2 Proxy; `requireAdmin`. |
+| `server/entity-registry.js` | Entidades y campos que la API permite leer y escribir. |
+| `server/ocs-sync.js` | Sincronización con OCS: vinculación, duplicados, baja y borrado automáticos. |
+| `server/inventory-insights.js` | Alertas, dashboard y reportes técnicos. |
+| `server/contract-template.js` | Texto de la *Normativa corporativa de portátiles* ("Ver contrato"). |
+| `server/delivery-pdf.js` | Lectura del PDF firmado de esa normativa para completar una entrega. |
+| `scripts/` | Sincronización OCS por consola e importador del export de Base44. |
+| `docs/` | Despliegue en ARAPP12, migración de datos e integración con OCS. |
+
+## Funciones principales
+
+- **Nueva entrega:** se sube el PDF de la normativa firmada (por ejemplo, el de DocuSign) y
+  se completan solos el empleado, el DNI, el domicilio, la fecha y el equipo, que se busca en
+  el inventario por número de activo o de serie. Si el PDF viene firmado, la entrega queda
+  como "Firmada". Todo se puede revisar o completar a mano antes de registrar.
+- **Contratos:** seguimiento de firmas, "Ver contrato" (normativa lista para imprimir) y
+  adjuntar o reemplazar el PDF firmado.
+- **Alertas:** panel de resumen (por categoría, reporte a OCS, problemas más frecuentes) y
+  lista agrupada por tipo y prioridad. Los equipos en baja no generan alertas.
+- **OCS:** sincronización automática cada 24 h; detalle en
+  [docs/OCS-INTEGRATION.md](docs/OCS-INTEGRATION.md) (incluye las reglas de duplicados, baja a
+  los 60 días y borrado al año).
 
 ## Desarrollo
 
@@ -29,15 +56,17 @@ Requiere Node.js 24 y PostgreSQL 17.
 
 ```bash
 npm ci
+cp .env.example .env        # completar DATABASE_URL y lo necesario
 npm run db:generate
-npm run dev:server
-npm run dev
+npx prisma migrate deploy
+npm run dev:server          # API en :8080
+npm run dev                 # interfaz en :5173 (proxy de /api y /uploads al :8080)
 ```
 
-Durante desarrollo puede establecerse `DEV_AUTH_BYPASS=true`, pero el servidor
-lo ignora cuando `NODE_ENV=production`.
+Durante el desarrollo puede usarse `DEV_AUTH_BYPASS=true`; el servidor lo ignora cuando
+`NODE_ENV=production`.
 
-## Validaciones
+## Validaciones antes de subir cambios
 
 ```bash
 npm run db:validate
@@ -45,32 +74,32 @@ npm run lint
 npm run build
 ```
 
-## Producción
+Cambios de esquema: agregar una migración nueva en `prisma/migrations/` (sin BOM, en UTF-8);
+nunca editar una migración ya aplicada.
 
-La imagen se construye con:
+## Producción (ARAPP12)
 
-```bash
-docker build -t control-entrega-activos:0.1.0 .
-```
+El procedimiento completo está en [docs/DEPLOYMENT-ARAPP12.md](docs/DEPLOYMENT-ARAPP12.md).
+En resumen, desde `/opt/docker/apps/control-entrega-activos`:
 
-`compose.yml` espera las redes externas `db-internal` y `proxy`, además de los
-secretos y el certificado interno ubicados bajo
-`/srv/docker/apps/control-entrega-activos/`.
+1. Backup validado de la base.
+2. `git fetch` y `git merge --ff-only origin/main`.
+3. Guardar la imagen actual con una etiqueta `rollback-AAAAMMDD-HHMMSS`.
+4. `sudo docker compose build app`.
+5. `sudo docker compose run --rm migrate` (si hay migraciones nuevas).
+6. `sudo docker compose up -d --force-recreate app`.
+7. Verificar que el contenedor corre la imagen nueva (ID de imagen y algún cambio del commit
+   dentro de `/app/server/`), no solo que esté `healthy`.
 
-El único servicio conectado a `proxy` es OAuth2 Proxy. La API y PostgreSQL no
-quedan publicados. Los administradores se determinan por el grupo de Keycloak
-`/ARR-ITAC-IT`; pertenecer al dominio de correo no concede privilegios.
+`compose.yml` espera las redes externas `db-internal` y `proxy`, y los secretos y el
+certificado interno bajo `/srv/docker/apps/control-entrega-activos/`. El único servicio
+conectado a `proxy` es OAuth2 Proxy: la API y PostgreSQL no quedan publicados.
 
 ## Datos sensibles
 
 No subir al repositorio:
 
-- exportaciones JSON o ZIP;
-- contraseñas y secretos OIDC;
+- exportaciones JSON o ZIP, contratos firmados ni otros PDF reales;
+- contraseñas y secretos OIDC, archivos `.env`;
 - imágenes de planos reales;
-- archivos `.env`;
 - copias de la base de datos.
-
-## Documentación operativa
-
-- [Integración con OCS y alertas](docs/OCS-INTEGRATION.md)

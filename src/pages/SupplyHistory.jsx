@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -12,12 +12,12 @@ export default function SupplyHistory() {
 
   const { data: printerDeliveries = [] } = useQuery({
     queryKey: ["printer-deliveries"],
-    queryFn: () => base44.entities.PrinterDelivery.list("-created_date", 500),
+    queryFn: () => api.entities.PrinterDelivery.list("-created_date", 500),
   });
 
   const { data: movements = [] } = useQuery({
     queryKey: ["stock-movements"],
-    queryFn: () => base44.entities.StockMovement.list("-created_date", 500),
+    queryFn: () => api.entities.StockMovement.list("-created_date", 500),
   });
 
   const filteredPrinter = printerDeliveries.filter((item) => {

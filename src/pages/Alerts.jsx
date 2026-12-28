@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import writeXlsxFile from "write-excel-file/browser";
 
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import {
   Accordion,
   AccordionContent,
@@ -31,7 +31,6 @@ const categoryLabels = {
   ocs: "OCS",
   hardware: "Hardware",
   data: "Calidad de datos",
-  stock: "Stock",
   delivery: "Contratos",
 };
 
@@ -86,6 +85,139 @@ function groupAlerts(items) {
   return [...groups.values()].sort((left, right) => rank(left.category) - rank(right.category)
     || right.items.length - left.items.length
     || left.label.localeCompare(right.label));
+}
+
+// Barra horizontal fina hecha de segmentos, con 2px de separación entre ellos.
+function SegmentBar({ segments, total, label }) {
+  const visible = segments.filter((segment) => segment.value > 0);
+  return (
+    <div className="flex h-2.5 w-full gap-[2px] overflow-hidden rounded-[4px] bg-muted" role="img" aria-label={label}>
+      {visible.map((segment) => (
+        <div
+          key={segment.key}
+          className={`h-full first:rounded-l-[4px] last:rounded-r-[4px] ${segment.className}`}
+          style={{ width: `${(segment.value / Math.max(total, 1)) * 100}%` }}
+          title={`${segment.label}: ${segment.value}`}
+        />
+      ))}
+    </div>
+  );
+}
+
+function Legend({ items }) {
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      {items.map((item) => (
+        <span key={item.key} className="flex items-center gap-1.5">
+          <span className={`h-2.5 w-2.5 rounded-sm ${item.className}`} aria-hidden="true" />
+          {item.label}{item.value !== undefined && <span className="font-semibold text-foreground">{item.value}</span>}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+const severityFill = { critical: "bg-red-500", warning: "bg-amber-500", info: "bg-blue-500" };
+
+// Panel de resumen: alertas por categoría, estado de reporte a OCS y problemas más frecuentes.
+function AlertsOverview({ data, onPickCategory, activeCategory }) {
+  const items = data?.alerts?.items || [];
+  const rows = Object.entries(categoryLabels).map(([key, label]) => {
+    const ofCategory = items.filter((alert) => alert.category === key);
+    const bySeverity = Object.fromEntries(severityOrder.map((severity) => [severity, ofCategory.filter((alert) => alert.severity === severity).length]));
+    return { key, label, total: ofCategory.length, bySeverity };
+  }).filter((row) => row.total > 0).sort((a, b) => b.total - a.total);
+  const maxRow = Math.max(1, ...rows.map((row) => row.total));
+
+  const ocs = data?.ocs || { current: 0, warning: 0, critical: 0, unlinked: 0 };
+  const warningDays = Math.round((data?.thresholds?.warningHours || 24) / 24);
+  const criticalDays = Math.round((data?.thresholds?.criticalHours || 168) / 24);
+  const ocsSegments = [
+    { key: "current", label: "Al día", value: ocs.current, className: "bg-green-600" },
+    { key: "warning", label: `${warningDays}–${criticalDays} días`, value: ocs.warning, className: "bg-amber-500" },
+    { key: "critical", label: `Más de ${criticalDays} días`, value: ocs.critical, className: "bg-red-500" },
+    { key: "unlinked", label: "Sin vincular", value: ocs.unlinked, className: "bg-slate-400" },
+  ];
+  const ocsTotal = ocsSegments.reduce((sum, segment) => sum + segment.value, 0);
+
+  const groups = new Map();
+  for (const alert of items) {
+    const key = alert.group || alert.category;
+    if (!groups.has(key)) groups.set(key, { key, label: alert.groupLabel || alert.title, severity: alert.severity, count: 0 });
+    groups.get(key).count += 1;
+  }
+  const topGroups = [...groups.values()].sort((a, b) => b.count - a.count).slice(0, 5);
+  const lastSync = data?.lastSync;
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-3">
+      <Card className="lg:col-span-2">
+        <CardContent className="space-y-3 p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold">Alertas por categoría</h2>
+            <Legend items={severityOrder.map((severity) => ({ key: severity, label: severityMeta[severity].label, className: severityFill[severity] }))} />
+          </div>
+          {rows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Sin alertas.</p>
+          ) : rows.map((row) => (
+            <button
+              key={row.key}
+              type="button"
+              onClick={() => onPickCategory(activeCategory === row.key ? "all" : row.key)}
+              aria-pressed={activeCategory === row.key}
+              className={`grid w-full grid-cols-[7.5rem_1fr_2.5rem] items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-muted/50 ${activeCategory === row.key ? "bg-muted" : ""}`}
+            >
+              <span className="truncate">{row.label}</span>
+              <span style={{ width: `${(row.total / maxRow) * 100}%` }} className="min-w-[8px]">
+                <SegmentBar
+                  total={row.total}
+                  label={`${row.label}: ${severityOrder.map((severity) => `${row.bySeverity[severity]} ${severityMeta[severity].label.toLowerCase()}`).join(", ")}`}
+                  segments={severityOrder.map((severity) => ({ key: severity, label: severityMeta[severity].label, value: row.bySeverity[severity], className: severityFill[severity] }))}
+                />
+              </span>
+              <span className="text-right font-semibold tabular-nums">{row.total}</span>
+            </button>
+          ))}
+          <p className="text-xs text-muted-foreground">Tocá una categoría para filtrar la lista.</p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="space-y-3 p-4">
+          <h2 className="text-sm font-semibold">Reporte a OCS</h2>
+          <p className="text-2xl font-bold tabular-nums">
+            {ocsTotal > 0 ? Math.round((ocs.current / ocsTotal) * 100) : 0}%
+            <span className="ml-1.5 text-xs font-normal text-muted-foreground">de {ocsTotal} equipos activos reportó en el último día</span>
+          </p>
+          <SegmentBar segments={ocsSegments} total={ocsTotal} label={ocsSegments.map((segment) => `${segment.label}: ${segment.value}`).join(", ")} />
+          <Legend items={ocsSegments} />
+          {lastSync && (
+            <p className="text-xs text-muted-foreground">
+              Última sincronización: {new Date(lastSync.created_date).toLocaleString("es-AR")}
+              {lastSync.status === "failed" ? " (falló)" : ""}
+            </p>
+          )}
+        </CardContent>
+      </Card>
+
+      {topGroups.length > 0 && (
+        <Card className="lg:col-span-3">
+          <CardContent className="p-4">
+            <h2 className="mb-2 text-sm font-semibold">Problemas más frecuentes</h2>
+            <ol className="grid gap-x-8 gap-y-1.5 text-sm sm:grid-cols-2">
+              {topGroups.map((group) => (
+                <li key={group.key} className="flex items-center gap-2">
+                  <span className={`h-2.5 w-2.5 shrink-0 rounded-sm ${severityFill[group.severity]}`} aria-hidden="true" />
+                  <span className="truncate">{group.label}</span>
+                  <span className="ml-auto font-semibold tabular-nums">{group.count}</span>
+                </li>
+              ))}
+            </ol>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
 }
 
 function AlertRow({ alert }) {
@@ -153,7 +285,7 @@ export default function Alerts() {
   const [search, setSearch] = useState("");
   const alertsQuery = useQuery({
     queryKey: ["inventory-alerts"],
-    queryFn: async () => (await base44.functions.invoke("inventoryAlerts")).data,
+    queryFn: async () => (await api.functions.invoke("inventoryAlerts")).data,
   });
 
   const alerts = alertsQuery.data?.alerts?.items || [];
@@ -241,6 +373,8 @@ export default function Alerts() {
           </div>
         </CardContent>
       </Card>
+
+      <AlertsOverview data={alertsQuery.data} onPickCategory={setCategory} activeCategory={category} />
 
       <Card>
         <CardContent className="p-4">

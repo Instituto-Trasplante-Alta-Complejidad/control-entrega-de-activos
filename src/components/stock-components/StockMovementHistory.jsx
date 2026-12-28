@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -16,7 +16,7 @@ const tipoColors = {
 export default function StockMovementHistory({ open, item, onClose }) {
   const { data: movements = [], isLoading } = useQuery({
     queryKey: ["stock-movements", item?.id],
-    queryFn: () => base44.entities.StockMovement.filter({ component_stock_id: item.id }, "-created_date", 100),
+    queryFn: () => api.entities.StockMovement.filter({ component_stock_id: item.id }, "-created_date", 100),
     enabled: !!item?.id,
   });
 

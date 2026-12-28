@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { useToast } from "@/components/ui/use-toast";
 import { format } from "date-fns";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
@@ -49,8 +49,8 @@ export default function StockMovementForm({ open, item, initialType, onClose, on
 
     setLoading(true);
     try {
-      await base44.entities.ComponentStock.update(item.id, { cantidad_actual: cantNueva });
-      await base44.entities.StockMovement.create({
+      await api.entities.ComponentStock.update(item.id, { cantidad_actual: cantNueva });
+      await api.entities.StockMovement.create({
         component_stock_id: item.id,
         codigo: item.codigo,
         tipo_movimiento: tipo,
@@ -64,7 +64,7 @@ export default function StockMovementForm({ open, item, initialType, onClose, on
         referencia_tipo: "ajuste manual",
       });
       // Auditoría
-      await base44.entities.AuditLog.create({
+      await api.entities.AuditLog.create({
         usuario_email: user?.email || "desconocido",
         usuario_nombre: user?.full_name || "",
         accion: "ajuste_stock",

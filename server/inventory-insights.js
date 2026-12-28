@@ -299,19 +299,9 @@ export async function getInventoryInsights(prisma) {
     }
   }
 
+  // El stock de componentes se sigue contando para el dashboard, pero no genera alertas:
+  // no se administran insumos por alerta (pedido de IT, 2026-12).
   const lowStock = components.filter((item) => item.cantidad_actual <= item.cantidad_minima);
-  for (const item of lowStock) {
-    addAlert(alerts, {
-      id: `stock-${item.id}`,
-      severity: item.cantidad_actual <= 0 ? "critical" : "warning",
-      category: "stock",
-      title: `Stock bajo: ${item.codigo}`,
-      group: item.cantidad_actual <= 0 ? "stock-empty" : "stock-low",
-      groupLabel: item.cantidad_actual <= 0 ? "Componentes sin stock" : "Componentes con stock bajo",
-      sortValue: (item.cantidad_minima || 0) - (item.cantidad_actual || 0),
-      description: `${item.cantidad_actual} disponibles; mínimo ${item.cantidad_minima}.`,
-    });
-  }
 
   const pendingDeliveries = deliveries.filter((item) => String(item.status || "").toLowerCase() === "pendiente");
   for (const item of pendingDeliveries) {

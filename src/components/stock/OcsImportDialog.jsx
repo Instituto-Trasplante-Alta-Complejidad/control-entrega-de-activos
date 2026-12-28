@@ -1,5 +1,5 @@
 import { useState, useRef } from "react";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Upload, CheckCircle, AlertCircle, Loader2 } from "lucide-react";
@@ -91,7 +91,7 @@ export default function OcsImportDialog({ open, onClose, onDone }) {
 
   const handleImport = async () => {
     setStep("importing");
-    const existing = await base44.entities.Equipment.list("asset_number", 1000);
+    const existing = await api.entities.Equipment.list("asset_number", 1000);
 
     // Índices para búsqueda rápida
     const byAsset = {};
@@ -120,13 +120,13 @@ export default function OcsImportDialog({ open, onClose, onDone }) {
           Object.entries(newData).forEach(([k, v]) => {
             if (v !== "" && v !== undefined && v !== null) merged[k] = v;
           });
-          await base44.entities.Equipment.update(existing_rec.id, merged);
+          await api.entities.Equipment.update(existing_rec.id, merged);
           updated++;
         } else {
           if (!newData.brand) newData.brand = "Sin datos";
           if (!newData.model) newData.model = "Sin datos";
           if (!newData.serial_number) newData.serial_number = "S/N";
-          await base44.entities.Equipment.create(newData);
+          await api.entities.Equipment.create(newData);
           created++;
         }
       } catch (err) {

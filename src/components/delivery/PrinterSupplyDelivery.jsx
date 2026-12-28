@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,12 +27,12 @@ export default function PrinterSupplyDelivery({ onSuccess }) {
 
   const { data: printers = [] } = useQuery({
     queryKey: ["printers"],
-    queryFn: () => base44.entities.Printer.list("numero", 500),
+    queryFn: () => api.entities.Printer.list("numero", 500),
   });
 
   const { data: stockItems = [] } = useQuery({
     queryKey: ["component-stock"],
-    queryFn: () => base44.entities.ComponentStock.list("codigo", 500),
+    queryFn: () => api.entities.ComponentStock.list("codigo", 500),
   });
 
   const searchResults = printerSearch.length >= 2
@@ -78,7 +78,7 @@ export default function PrinterSupplyDelivery({ onSuccess }) {
     setLoading(true);
     try {
       // Crear registro de entrega
-      const delivery = await base44.entities.PrinterDelivery.create({
+      const delivery = await api.entities.PrinterDelivery.create({
         printer_id_ref: selectedPrinter.id,
         printer_asset_id: selectedPrinter.printer_id,
         printer_marca: selectedPrinter.marca,
@@ -105,8 +105,8 @@ export default function PrinterSupplyDelivery({ onSuccess }) {
       // Descontar toner del stock
       if (tonerEnt > 0 && tonerStock) {
         const nuevaCant = tonerStock.cantidad_actual - tonerEnt;
-        await base44.entities.ComponentStock.update(tonerStock.id, { cantidad_actual: nuevaCant });
-        await base44.entities.StockMovement.create({
+        await api.entities.ComponentStock.update(tonerStock.id, { cantidad_actual: nuevaCant });
+        await api.entities.StockMovement.create({
           component_stock_id: tonerStock.id,
           codigo: tonerStock.codigo,
           tipo_movimiento: "salida",
@@ -125,8 +125,8 @@ export default function PrinterSupplyDelivery({ onSuccess }) {
       // Descontar unidad de imagen del stock
       if (uiEnt > 0 && uiStock) {
         const nuevaCant = uiStock.cantidad_actual - uiEnt;
-        await base44.entities.ComponentStock.update(uiStock.id, { cantidad_actual: nuevaCant });
-        await base44.entities.StockMovement.create({
+        await api.entities.ComponentStock.update(uiStock.id, { cantidad_actual: nuevaCant });
+        await api.entities.StockMovement.create({
           component_stock_id: uiStock.id,
           codigo: uiStock.codigo,
           tipo_movimiento: "salida",

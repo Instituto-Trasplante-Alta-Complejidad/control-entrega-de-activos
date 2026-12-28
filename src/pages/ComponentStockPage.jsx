@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,23 +31,23 @@ export default function ComponentStockPage() {
 
   const { data: items = [], isLoading } = useQuery({
     queryKey: ["component-stock"],
-    queryFn: () => base44.entities.ComponentStock.list("codigo", 500),
+    queryFn: () => api.entities.ComponentStock.list("codigo", 500),
   });
 
   const createMutation = useMutation({
-    mutationFn: (data) => base44.entities.ComponentStock.create(data),
+    mutationFn: (data) => api.entities.ComponentStock.create(data),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["component-stock"] }); setShowForm(false); },
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, data }) => base44.entities.ComponentStock.update(id, data),
+    mutationFn: ({ id, data }) => api.entities.ComponentStock.update(id, data),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["component-stock"] }); setShowForm(false); setEditing(null); },
   });
 
   const deleteMutation = useMutation({
     mutationFn: async (item) => {
-      await base44.entities.ComponentStock.update(item.id, { estado: "baja" });
-      await base44.entities.AuditLog.create({
+      await api.entities.ComponentStock.update(item.id, { estado: "baja" });
+      await api.entities.AuditLog.create({
         usuario_email: user?.email || "desconocido",
         usuario_nombre: user?.full_name || "",
         accion: "baja",

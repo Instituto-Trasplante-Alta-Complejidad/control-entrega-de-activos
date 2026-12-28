@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { base44 } from "@/api/base44Client";
+import { api } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -29,21 +29,21 @@ export default function Stock() {
 
   const { data: equipment = [], isLoading } = useQuery({
     queryKey: ["equipment"],
-    queryFn: () => base44.entities.Equipment.list("asset_number", 500),
+    queryFn: () => api.entities.Equipment.list("asset_number", 500),
   });
   const { data: sedes = [] } = useQuery({
     queryKey: ["sedes"],
-    queryFn: () => base44.entities.Sede.list("nombre", 200),
+    queryFn: () => api.entities.Sede.list("nombre", 200),
   });
   const { data: planos = [] } = useQuery({
     queryKey: ["planos-all"],
-    queryFn: () => base44.entities.MapaPlano.list("orden", 500),
+    queryFn: () => api.entities.MapaPlano.list("orden", 500),
   });
   const sedesMap = Object.fromEntries(sedes.map((s) => [s.id, s.nombre]));
   const planosMap = Object.fromEntries(planos.map((p) => [p.id, p.nombre]));
 
   const createMutation = useMutation({
-    mutationFn: (data) => base44.entities.Equipment.create(data),
+    mutationFn: (data) => api.entities.Equipment.create(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["equipment"] });
       setShowForm(false);
@@ -52,8 +52,8 @@ export default function Stock() {
 
   const updateMutation = useMutation({
     mutationFn: async ({ id, data, prev }) => {
-      await base44.entities.Equipment.update(id, data);
-      await base44.entities.AuditLog.create({
+      await api.entities.Equipment.update(id, data);
+      await api.entities.AuditLog.create({
         usuario_email: user?.email || "desconocido",
         usuario_nombre: user?.full_name || "",
         accion: "editar",
@@ -74,8 +74,8 @@ export default function Stock() {
 
   const deleteMutation = useMutation({
     mutationFn: async (item) => {
-      await base44.entities.Equipment.update(item.id, { status: "baja" });
-      await base44.entities.AuditLog.create({
+      await api.entities.Equipment.update(item.id, { status: "baja" });
+      await api.entities.AuditLog.create({
         usuario_email: user?.email || "desconocido",
         usuario_nombre: user?.full_name || "",
         accion: "baja",

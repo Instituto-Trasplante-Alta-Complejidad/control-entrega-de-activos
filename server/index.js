@@ -9,6 +9,7 @@ import multer from "multer";
 
 import { requireAdmin, requireIdentity } from "./auth.js";
 import { renderContractHtml } from "./contract-template.js";
+import { extractDeliveryFromPdf } from "./delivery-pdf.js";
 import { getEntityDefinition, parseFilter, parseSort, pickAllowed } from "./entity-registry.js";
 import { getInventoryInsights, getInventoryReports } from "./inventory-insights.js";
 import { isOcsSyncGloballyRunning, startOcsSync } from "./ocs-sync.js";
@@ -45,6 +46,9 @@ function invalidDeliveryDocument(data) {
   const value = String(data.document_url);
   return !value.startsWith(`${appBasePath}/uploads/`) || !value.toLowerCase().endsWith(".pdf") || value.includes("..");
 }
+
+// Activo comparable: sin espacios, mayúsculas, sin sufijo de dominio.
+const assetKey = (value) => String(value || "").toUpperCase().replace(/\s+/g, "").split(".")[0];
 
 function boundedLimit(rawLimit) {
   const parsed = Number.parseInt(String(rawLimit || "500"), 10);
@@ -180,7 +184,15 @@ app.post("/api/entities/:entity", requireAdmin, asyncRoute(async (req, res) => {
   data.created_by_id = data.created_by_id || req.identity.subject;
 
   let acceptanceToken = null;
+  let signedByPdf = false;
   if (definition.name === "Delivery") {
+    // El PDF del contrato no trae el email: es opcional en el formulario.
+    data.recipient_email = typeof data.recipient_email === "string" ? data.recipient_email.trim() : "";
+    // Entrega cargada con el contrato ya firmado (p. ej., PDF de DocuSign).
+    if (req.body?.mark_signed === true && data.document_url) {
+      data.status = "firmado";
+      signedByPdf = true;
+    }
     acceptanceToken = crypto.randomBytes(32).toString("base64url");
     data.acceptance_token_hash = sha256(acceptanceToken);
     data.acceptance_token_issued_at = new Date();
@@ -188,6 +200,24 @@ app.post("/api/entities/:entity", requireAdmin, asyncRoute(async (req, res) => {
   }
 
   const created = await prisma[definition.delegateName].create({ data });
+  if (signedByPdf) {
+    await prisma.auditLog.create({
+      data: {
+        usuario_email: req.identity.email,
+        usuario_nombre: req.identity.name,
+        accion: "cambio_estado_contrato",
+        entidad: "Delivery",
+        entidad_id: created.id,
+        entidad_label: [created.recipient_name, created.equipment_asset].filter(Boolean).join(" · "),
+        valor_anterior: "pendiente",
+        valor_nuevo: "firmado",
+        observacion: `Entrega registrada con el contrato firmado adjunto (${created.document_name || "PDF"})`,
+        fecha: new Date().toISOString(),
+        created_by: req.identity.email,
+        created_by_id: req.identity.subject,
+      },
+    });
+  }
   const response = safeRecord(created);
   if (acceptanceToken) {
     response.acceptance_url = `${process.env.APP_URL || ""}/aceptar?id=${encodeURIComponent(created.id)}&token=${encodeURIComponent(acceptanceToken)}`;
@@ -253,6 +283,12 @@ app.post("/api/functions/inventoryAlerts", asyncRoute(async (_req, res) => {
     generatedAt: insights.generatedAt,
     thresholds: insights.thresholds,
     alerts: insights.alerts,
+    // Para el panel de la página de Alertas.
+    ocs: insights.ocs,
+    equipment: { total: insights.equipment.total, active: insights.equipment.active, byStatus: insights.equipment.byStatus },
+    lastSync: insights.lastSync
+      ? { created_date: insights.lastSync.created_date, status: insights.lastSync.status, finished_at: insights.lastSync.finished_at }
+      : null,
   });
 }));
 
@@ -326,6 +362,47 @@ app.post("/api/functions/updateDeliveryStatus", requireAdmin, asyncRoute(async (
     updated: updatedCount,
     omitted: ids.length - updatedCount,
     status,
+  });
+}));
+
+// Sube el PDF de la normativa firmada, lo lee y devuelve los datos para completar la entrega,
+// junto con el equipo del inventario que le corresponde (por número de activo o de serie).
+app.post("/api/functions/extractDeliveryPdf", requireAdmin, upload.single("file"), asyncRoute(async (req, res) => {
+  if (!req.file) return res.status(400).json({ message: "Archivo requerido" });
+  if (req.file.mimetype !== "application/pdf") {
+    fs.rm(req.file.path, { force: true }, () => {});
+    return res.status(400).json({ message: "El archivo debe ser un PDF" });
+  }
+
+  let extraction;
+  try {
+    extraction = await extractDeliveryFromPdf(await fs.promises.readFile(req.file.path));
+  } catch (error) {
+    console.error("No se pudo leer el PDF de la entrega:", error);
+    extraction = { recognized: false, hasText: false, fields: {}, signed: false, missing: [] };
+  }
+
+  const { equipment_asset: asset, equipment_serial: serial } = extraction.fields;
+  let equipment = null;
+  let matchedBy = null;
+  if (asset || serial) {
+    const candidates = await prisma.equipment.findMany({
+      select: { id: true, asset_number: true, type: true, brand: true, model: true, serial_number: true, status: true, assigned_to: true },
+    });
+    const byAsset = asset ? candidates.filter((item) => assetKey(item.asset_number) === assetKey(asset)) : [];
+    const bySerial = serial
+      ? candidates.filter((item) => String(item.serial_number || "").trim().toUpperCase() === serial.trim().toUpperCase())
+      : [];
+    if (byAsset.length === 1) [equipment, matchedBy] = [byAsset[0], "asset_number"];
+    else if (bySerial.length === 1) [equipment, matchedBy] = [bySerial[0], "serial_number"];
+  }
+
+  res.json({
+    file_url: `${appBasePath}/uploads/${encodeURIComponent(req.file.filename)}`,
+    document_name: req.file.originalname,
+    ...extraction,
+    equipment,
+    matchedBy,
   });
 }));
 

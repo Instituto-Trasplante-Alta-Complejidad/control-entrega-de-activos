@@ -73,7 +73,7 @@ informa como descubierto, pero no se crea automáticamente.
 - reporte específico: más de 30 días sin reporte;
 - hardware: RAM menor a 8 GB, disco HDD o sistema operativo antiguo;
 - calidad de datos: series faltantes y activos/series duplicados;
-- operación: stock en mínimo y entregas pendientes antiguas.
+- operación: entregas pendientes antiguas (el stock bajo de componentes no genera alertas).
 
 Los valores se pueden ajustar mediante las variables de entorno documentadas
 en `.env.example`.

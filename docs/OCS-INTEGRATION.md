@@ -12,15 +12,34 @@ iniciarse desde el dashboard por un administrador.
 ## Datos que OCS puede actualizar
 
 - identificador OCS y hostname/activo;
-- usuario detectado;
+- último usuario detectado (solo en notebooks; en puestos fijos no se sincroniza);
 - marca, modelo y número de serie;
 - procesador, RAM y almacenamiento;
 - sistema operativo;
 - fecha del último reporte.
 
-OCS **no modifica** el estado administrativo, la persona asignada, el sector,
-la sede, el plano, los comentarios ni los periféricos. Cada cambio técnico se
-registra en `equipment_change_log` con origen `ocs`.
+OCS **no modifica** la persona asignada, el sector, la sede, el plano, los
+comentarios ni los periféricos. Cada cambio técnico se registra en
+`equipment_change_log` con origen `ocs`.
+
+## Baja y borrado automáticos
+
+Se aplican al final de cada sincronización, solo a equipos vinculados a OCS:
+
+- **más de 60 días sin reportar** (`OCS_BAJA_AFTER_DAYS`): el equipo pasa a
+  `baja` y se guarda su estado anterior en `auto_baja_previous_status`;
+- **vuelve a reportar** después de una baja automática: recupera su estado
+  anterior. Las bajas manuales nunca se revierten, y un cambio manual de estado
+  anula la baja automática;
+- **más de 365 días sin reportar** (`OCS_DELETE_AFTER_DAYS`): el equipo se
+  borra si no tiene entregas asociadas, y queda constancia en `audit_log`
+  (`borrado_automatico_ocs`). Si tiene entregas, queda en `baja` para conservar
+  el historial de contratos.
+
+Un equipo sin fecha de reporte no se da de baja ni se borra. Si en una corrida
+falla la lectura de más del 10 % de los equipos, no se aplica ninguna de estas
+reglas. El detalle de cada corrida queda en `ocs_sync_log.error_details`
+(`lifecycle`). Cada regla se desactiva con el valor `0`.
 
 ## Asociación segura
 

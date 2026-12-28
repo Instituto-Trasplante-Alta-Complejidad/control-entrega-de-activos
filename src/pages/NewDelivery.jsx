@@ -7,13 +7,16 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/components/ui/use-toast";
-import { Send } from "lucide-react";
+import { FileText, Loader2, Send, X } from "lucide-react";
 import { format } from "date-fns";
 
 export default function NewDelivery() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [selectedEquipmentId, setSelectedEquipmentId] = useState("");
+  const [pdfFile, setPdfFile] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [fileInputKey, setFileInputKey] = useState(0);
 
   const [form, setForm] = useState({
     recipient_name: "",
@@ -33,13 +36,46 @@ export default function NewDelivery() {
   const filteredEquipment = equipment.filter((e) => e.status === "disponible" && e.type === "notebook");
   const selectedEquipment = equipment.find((e) => e.id === selectedEquipmentId);
 
+  const choosePdf = (file) => {
+    if (!file) return setPdfFile(null);
+    const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    if (!isPdf) {
+      toast({ title: "Archivo no válido", description: "Solo se pueden adjuntar archivos PDF", variant: "destructive" });
+      setFileInputKey((key) => key + 1);
+      return;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      toast({ title: "Archivo demasiado grande", description: "El PDF puede pesar hasta 20 MB", variant: "destructive" });
+      setFileInputKey((key) => key + 1);
+      return;
+    }
+    setPdfFile(file);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!selectedEquipmentId) {
       toast({ title: "Error", description: "Seleccioná un equipo", variant: "destructive", duration: 1500 });
       return;
     }
+    setSubmitting(true);
+    try {
+      await registerDelivery();
+    } catch (error) {
+      toast({ title: "No se pudo registrar la entrega", description: error.message, variant: "destructive" });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const registerDelivery = async () => {
+    let document = {};
+    if (pdfFile) {
+      const uploaded = await base44.integrations.Core.UploadFile({ file: pdfFile });
+      document = { document_url: uploaded.file_url, document_name: pdfFile.name };
+    }
     const deliveryData = {
+      ...document,
       ...form,
       equipment_id: selectedEquipmentId,
       equipment_type: selectedEquipment.type,
@@ -65,6 +101,8 @@ export default function NewDelivery() {
       delivery_date: format(new Date(), "yyyy-MM-dd"),
     });
     setSelectedEquipmentId("");
+    setPdfFile(null);
+    setFileInputKey((key) => key + 1);
   };
 
   return (
@@ -159,8 +197,36 @@ export default function NewDelivery() {
           </CardContent>
         </Card>
 
-        <Button type="submit" className="w-full gap-2" size="lg">
-          <Send className="w-4 h-4" /> Registrar Entrega de Equipo
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">Documento de la entrega (opcional)</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            <Input
+              key={fileInputKey}
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={(e) => choosePdf(e.target.files?.[0] || null)}
+              aria-label="Adjuntar PDF de la entrega"
+            />
+            {pdfFile ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
+                <span className="flex min-w-0 items-center gap-2">
+                  <FileText className="h-4 w-4 shrink-0 text-red-600" />
+                  <span className="truncate">{pdfFile.name}</span>
+                </span>
+                <Button type="button" variant="ghost" size="sm" className="h-7 px-2" onClick={() => { setPdfFile(null); setFileInputKey((key) => key + 1); }}>
+                  <X className="h-4 w-4" /><span className="sr-only">Quitar PDF</span>
+                </Button>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">PDF de hasta 20 MB. Se podrá ver desde Contratos; también se puede adjuntar más tarde.</p>
+            )}
+          </CardContent>
+        </Card>
+
+        <Button type="submit" className="w-full gap-2" size="lg" disabled={submitting}>
+          {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} Registrar Entrega de Equipo
         </Button>
       </form>
     </div>

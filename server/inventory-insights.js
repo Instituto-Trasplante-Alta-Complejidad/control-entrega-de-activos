@@ -114,6 +114,11 @@ function addAlert(alerts, alert) {
     assetNumber: alert.assetNumber || "",
     equipmentId: alert.equipmentId || null,
     href: alert.href || null,
+    // Agrupación para la página de Alertas: un grupo por tipo de problema, con su total.
+    group: alert.group || alert.category,
+    groupLabel: alert.groupLabel || alert.title,
+    // Dentro de un grupo se muestra primero lo más grave (más días, menos stock, etc.).
+    sortValue: Number.isFinite(alert.sortValue) ? alert.sortValue : 0,
   });
 }
 
@@ -172,6 +177,8 @@ export async function getInventoryInsights(prisma) {
         severity: "info",
         category: "ocs",
         title: "Equipo sin vinculación OCS",
+        group: "ocs-unlinked",
+        groupLabel: "Equipos sin vinculación con OCS",
         description: "No tiene un identificador OCS asociado.",
         assetNumber: asset,
         equipmentId: item.id,
@@ -185,6 +192,9 @@ export async function getInventoryInsights(prisma) {
         severity: "critical",
         category: "ocs",
         title: reportAge === null ? "OCS sin fecha de reporte" : `OCS sin reportar hace ${days} días`,
+        group: "ocs-critical",
+        groupLabel: `Sin reportar a OCS hace más de ${Math.round(criticalHours / 24)} días`,
+        sortValue: reportAge === null ? Number.MAX_SAFE_INTEGER : reportAge,
         description: "Revisar conectividad, agente OCS o estado físico del equipo.",
         assetNumber: asset,
         equipmentId: item.id,
@@ -198,6 +208,9 @@ export async function getInventoryInsights(prisma) {
         category: "ocs",
         title: `OCS sin reportar hace ${Math.floor(reportAge / 24)} días`,
         description: `Superó el umbral de ${Math.round(warningHours / 24)} días.`,
+        group: "ocs-warning",
+        groupLabel: `Sin reportar a OCS hace más de ${Math.round(warningHours / 24)} día${Math.round(warningHours / 24) === 1 ? "" : "s"}`,
+        sortValue: reportAge,
         assetNumber: asset,
         equipmentId: item.id,
         href,
@@ -214,6 +227,8 @@ export async function getInventoryInsights(prisma) {
         severity: "warning",
         category: "hardware",
         title: `RAM por debajo de ${minimumRamGb} GB`,
+        group: "ram",
+        sortValue: -ramGb,
         description: `Memoria informada: ${item.ram_amount}.`,
         assetNumber: asset,
         equipmentId: item.id,
@@ -228,6 +243,8 @@ export async function getInventoryInsights(prisma) {
         severity: "info",
         category: "hardware",
         title: "Almacenamiento HDD",
+        group: "hdd",
+        groupLabel: "Almacenamiento HDD",
         description: "Candidato a actualización a SSD o NVMe.",
         assetNumber: asset,
         equipmentId: item.id,
@@ -243,6 +260,7 @@ export async function getInventoryInsights(prisma) {
         severity: "critical",
         category: "hardware",
         title: "Sistema operativo antiguo",
+        group: "old-os",
         description: item.operating_system,
         assetNumber: asset,
         equipmentId: item.id,
@@ -257,6 +275,7 @@ export async function getInventoryInsights(prisma) {
         severity: "info",
         category: "data",
         title: "Número de serie pendiente",
+        group: "serial-missing",
         description: "Completar la identificación física del equipo.",
         assetNumber: asset,
         equipmentId: item.id,
@@ -272,6 +291,9 @@ export async function getInventoryInsights(prisma) {
         severity: "warning",
         category: "data",
         title: `${label === "activo" ? "Activo" : "Serie"} duplicado: ${value}`,
+        group: `duplicate-${field}`,
+        groupLabel: label === "activo" ? "Números de activo duplicados" : "Números de serie duplicados",
+        sortValue: matches.length,
         description: `${matches.length} equipos comparten el mismo valor.`,
       });
     }
@@ -284,6 +306,9 @@ export async function getInventoryInsights(prisma) {
       severity: item.cantidad_actual <= 0 ? "critical" : "warning",
       category: "stock",
       title: `Stock bajo: ${item.codigo}`,
+      group: item.cantidad_actual <= 0 ? "stock-empty" : "stock-low",
+      groupLabel: item.cantidad_actual <= 0 ? "Componentes sin stock" : "Componentes con stock bajo",
+      sortValue: (item.cantidad_minima || 0) - (item.cantidad_actual || 0),
       description: `${item.cantidad_actual} disponibles; mínimo ${item.cantidad_minima}.`,
     });
   }
@@ -297,6 +322,9 @@ export async function getInventoryInsights(prisma) {
         severity: ageDays >= 30 ? "critical" : "warning",
         category: "delivery",
         title: `Entrega pendiente hace ${Math.floor(ageDays)} días`,
+        group: ageDays >= 30 ? "delivery-30" : "delivery-7",
+        groupLabel: ageDays >= 30 ? "Entregas sin firmar hace más de 30 días" : "Entregas sin firmar hace más de 7 días",
+        sortValue: ageDays,
         description: `${item.recipient_name} · ${item.equipment_asset || "sin activo"}`,
       });
     }
@@ -304,6 +332,8 @@ export async function getInventoryInsights(prisma) {
 
   alerts.sort((left, right) => severityOrder[left.severity] - severityOrder[right.severity]
     || left.category.localeCompare(right.category)
+    || left.group.localeCompare(right.group)
+    || right.sortValue - left.sortValue
     || left.assetNumber.localeCompare(right.assetNumber));
 
   const alertCounts = alerts.reduce((counts, alert) => {

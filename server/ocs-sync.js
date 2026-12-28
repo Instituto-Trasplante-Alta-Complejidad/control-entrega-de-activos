@@ -79,6 +79,13 @@ function positiveNumber(value, fallback) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+// 0 desactiva la regla; un valor inválido usa el valor por defecto.
+function daysSetting(value, fallback) {
+  if (value === undefined || value === null || String(value).trim() === "") return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 function readOptionalSecret(valueName, fileName) {
   const direct = String(process.env[valueName] || "").trim();
   if (direct) return direct;
@@ -98,6 +105,10 @@ function ocsConfiguration() {
     concurrency: Math.min(positiveNumber(process.env.OCS_CONCURRENCY, 6), 12),
     warningHours: positiveNumber(process.env.OCS_WARNING_HOURS, 24),
     createMissing: process.env.OCS_CREATE_MISSING === "true",
+    bajaAfterDays: daysSetting(process.env.OCS_BAJA_AFTER_DAYS, 60),
+    deleteAfterDays: daysSetting(process.env.OCS_DELETE_AFTER_DAYS, 365),
+    // Si falla la lectura de demasiados equipos, no se aplican bajas ni borrados en esa corrida.
+    maxErrorRatioForLifecycle: 0.1,
   };
 }
 
@@ -295,6 +306,9 @@ function changedData(existing, candidate) {
     if (comparable(existing[field]) === comparable(value)) continue;
     // Mismo equipo escrito distinto (mayúsculas, sufijo de dominio): no reescribir el activo.
     if (field === "asset_number" && assetKey(existing[field]) === assetKey(value)) continue;
+    // El último usuario que informa OCS solo se sincroniza en notebooks; en los puestos fijos
+    // cambia todo el tiempo y no identifica a quién está asignado el equipo.
+    if (field === "username" && (data.type ?? existing.type) !== "notebook") continue;
     data[field] = value;
     if (auditedFields.has(field)) audit.push({ field, before: existing[field], after: value });
   }
@@ -510,6 +524,8 @@ async function performSync(prisma, log, actor) {
       }
     }
 
+    details.lifecycle = await applyLifecycleRules(prisma, config, counters, actor);
+
     const status = counters.errors > 0 || details.conflicts.length > 0 ? "completed_with_warnings" : "completed";
     const finished = await prisma.ocsSyncLog.update({
       where: { id: log.id },
@@ -534,6 +550,133 @@ async function performSync(prisma, log, actor) {
     });
     throw error;
   }
+}
+
+function lifecycleItem(record, age) {
+  return {
+    asset: record.asset_number,
+    serial: record.serial_number,
+    ocs_id: record.ocs_id,
+    lastdate: record.ocs_lastdate,
+    days: age.days === null ? null : Math.floor(age.days),
+  };
+}
+
+// Equipos vinculados a OCS según los días sin reportar:
+// - más de deleteAfterDays y sin entregas: se borran (queda constancia en audit_log);
+// - más de bajaAfterDays: pasan a "baja", guardando el estado anterior;
+// - si un equipo dado de baja automáticamente vuelve a reportar, recupera su estado anterior.
+// Las bajas manuales (sin auto_baja_previous_status) nunca se tocan. Sin fecha de reporte no se
+// hace nada: una fecha desconocida no prueba que el equipo esté fuera de uso.
+async function applyLifecycleRules(prisma, config, counters, actor) {
+  const summary = { baja: [], restored: [], deleted: [], kept_with_deliveries: [] };
+  const limit = 500;
+  const errorRatio = counters.total_ids > 0 ? counters.errors / counters.total_ids : 1;
+  if (errorRatio > config.maxErrorRatioForLifecycle) {
+    return { ...summary, skipped: `Demasiados errores de lectura (${counters.errors} de ${counters.total_ids}); no se aplicaron bajas ni borrados` };
+  }
+
+  const linked = await prisma.equipment.findMany({ where: { ocs_id: { not: null } } });
+  const withDeliveries = new Set(
+    (await prisma.delivery.findMany({ select: { equipment_id: true }, distinct: ["equipment_id"] }))
+      .map((delivery) => delivery.equipment_id),
+  );
+  const now = new Date().toISOString();
+
+  for (const record of linked) {
+    const age = reportAge(record.ocs_lastdate);
+    const status = String(record.status || "").toLowerCase();
+    const autoBaja = Boolean(record.auto_baja_previous_status);
+
+    if (age.days === null) continue;
+
+    if (config.deleteAfterDays > 0 && age.days > config.deleteAfterDays) {
+      if (!withDeliveries.has(record.id)) {
+        await prisma.$transaction([
+          prisma.auditLog.create({
+            data: {
+              usuario_email: actor,
+              accion: "borrado_automatico_ocs",
+              entidad: "Equipment",
+              entidad_id: record.id,
+              entidad_label: [record.asset_number, record.serial_number].filter(Boolean).join(" · "),
+              valor_anterior: JSON.stringify({
+                status: record.status, brand: record.brand, model: record.model, assigned_to: record.assigned_to,
+                ocs_id: record.ocs_id, ocs_lastdate: record.ocs_lastdate,
+              }),
+              observacion: `Sin reportar a OCS hace ${Math.floor(age.days)} días (límite ${config.deleteAfterDays}) y sin entregas asociadas`,
+              fecha: now,
+              created_by: actor,
+            },
+          }),
+          prisma.equipment.delete({ where: { id: record.id } }),
+        ]);
+        if (summary.deleted.length < limit) summary.deleted.push(lifecycleItem(record, age));
+        continue;
+      }
+      if (summary.kept_with_deliveries.length < limit) summary.kept_with_deliveries.push(lifecycleItem(record, age));
+    }
+
+    if (config.bajaAfterDays > 0 && age.days > config.bajaAfterDays) {
+      if (status === "baja") continue;
+      await prisma.$transaction([
+        prisma.equipment.update({
+          where: { id: record.id },
+          data: { status: "baja", auto_baja_previous_status: record.status || "disponible", auto_baja_at: now },
+        }),
+        prisma.equipmentChangeLog.create({
+          data: {
+            equipment_id: record.id,
+            asset_number: record.asset_number,
+            field_name: "status",
+            old_value: record.status || "",
+            new_value: "baja",
+            source: "ocs",
+            ocs_lastdate: record.ocs_lastdate,
+            created_by: actor,
+          },
+        }),
+      ]);
+      if (summary.baja.length < limit) summary.baja.push(lifecycleItem(record, age));
+      continue;
+    }
+
+    if (status === "baja" && autoBaja) {
+      await prisma.$transaction([
+        prisma.equipment.update({
+          where: { id: record.id },
+          data: { status: record.auto_baja_previous_status, auto_baja_previous_status: null, auto_baja_at: null },
+        }),
+        prisma.equipmentChangeLog.create({
+          data: {
+            equipment_id: record.id,
+            asset_number: record.asset_number,
+            field_name: "status",
+            old_value: "baja",
+            new_value: record.auto_baja_previous_status,
+            source: "ocs",
+            ocs_lastdate: record.ocs_lastdate,
+            created_by: actor,
+          },
+        }),
+      ]);
+      if (summary.restored.length < limit) summary.restored.push({ ...lifecycleItem(record, age), status: record.auto_baja_previous_status });
+    } else if (status !== "baja" && autoBaja) {
+      // Alguien cambió el estado a mano por otra vía: la baja automática ya no aplica.
+      await prisma.equipment.update({ where: { id: record.id }, data: { auto_baja_previous_status: null, auto_baja_at: null } });
+    }
+  }
+
+  return {
+    ...summary,
+    counts: {
+      baja: summary.baja.length,
+      restored: summary.restored.length,
+      deleted: summary.deleted.length,
+      kept_with_deliveries: summary.kept_with_deliveries.length,
+    },
+    thresholds: { bajaAfterDays: config.bajaAfterDays, deleteAfterDays: config.deleteAfterDays },
+  };
 }
 
 async function createLog(prisma, actor) {

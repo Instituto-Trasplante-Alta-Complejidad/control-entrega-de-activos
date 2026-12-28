@@ -38,6 +38,13 @@ function safeRecord(record) {
   return safe;
 }
 
+// Un PDF de entrega solo puede apuntar a un archivo subido a esta misma aplicación.
+function invalidDeliveryDocument(data) {
+  if (data.document_url === undefined || data.document_url === null || data.document_url === "") return false;
+  const value = String(data.document_url);
+  return !value.startsWith(`${appBasePath}/uploads/`) || !value.toLowerCase().endsWith(".pdf") || value.includes("..");
+}
+
 function boundedLimit(rawLimit) {
   const parsed = Number.parseInt(String(rawLimit || "500"), 10);
   return Math.min(Math.max(Number.isFinite(parsed) ? parsed : 500, 1), 5000);
@@ -165,6 +172,9 @@ app.post("/api/entities/:entity", requireAdmin, asyncRoute(async (req, res) => {
   const definition = getEntityDefinition(req.params.entity);
   if (!definition || definition.readOnly) return res.status(404).json({ message: "Entidad desconocida" });
   const data = pickAllowed(req.body, definition.writableFields);
+  if (definition.name === "Delivery" && invalidDeliveryDocument(data)) {
+    return res.status(400).json({ message: "El documento de la entrega debe ser un PDF subido a la aplicación" });
+  }
   data.created_by = data.created_by || req.identity.email;
   data.created_by_id = data.created_by_id || req.identity.subject;
 
@@ -188,6 +198,18 @@ app.patch("/api/entities/:entity/:id", requireAdmin, asyncRoute(async (req, res)
   const definition = getEntityDefinition(req.params.entity);
   if (!definition || definition.readOnly) return res.status(404).json({ message: "Entidad desconocida" });
   const data = pickAllowed(req.body, definition.writableFields);
+  if (definition.name === "Delivery" && invalidDeliveryDocument(data)) {
+    return res.status(400).json({ message: "El documento de la entrega debe ser un PDF subido a la aplicación" });
+  }
+  // Un cambio manual de estado anula la baja automática: OCS no debe "restaurar" encima.
+  // (el formulario de edición reenvía el estado aunque no cambie: solo cuenta un cambio real).
+  if (definition.name === "Equipment" && data.status !== undefined) {
+    const current = await prisma.equipment.findUnique({ where: { id: req.params.id }, select: { status: true } });
+    if (current && current.status !== data.status) {
+      data.auto_baja_previous_status = null;
+      data.auto_baja_at = null;
+    }
+  }
   const updated = await prisma[definition.delegateName].update({ where: { id: req.params.id }, data });
   res.json(safeRecord(updated));
 }));
@@ -304,6 +326,41 @@ app.post("/api/functions/updateDeliveryStatus", requireAdmin, asyncRoute(async (
     omitted: ids.length - updatedCount,
     status,
   });
+}));
+
+app.post("/api/functions/attachDeliveryDocument", requireAdmin, asyncRoute(async (req, res) => {
+  const deliveryId = typeof req.body?.deliveryId === "string" ? req.body.deliveryId : "";
+  const documentUrl = typeof req.body?.document_url === "string" ? req.body.document_url : "";
+  const documentName = typeof req.body?.document_name === "string" ? req.body.document_name.slice(0, 200) : "";
+  if (!deliveryId || !documentUrl) return res.status(400).json({ message: "Entrega y documento requeridos" });
+  if (invalidDeliveryDocument({ document_url: documentUrl })) {
+    return res.status(400).json({ message: "El documento de la entrega debe ser un PDF subido a la aplicación" });
+  }
+  const delivery = await prisma.delivery.findUnique({ where: { id: deliveryId } });
+  if (!delivery) return res.status(404).json({ message: "Entrega no encontrada" });
+
+  const [updated] = await prisma.$transaction([
+    prisma.delivery.update({
+      where: { id: deliveryId },
+      data: { document_url: documentUrl, document_name: documentName || null },
+    }),
+    prisma.auditLog.create({
+      data: {
+        usuario_email: req.identity.email,
+        usuario_nombre: req.identity.name,
+        accion: delivery.document_url ? "reemplazo_pdf_entrega" : "adjunto_pdf_entrega",
+        entidad: "Delivery",
+        entidad_id: delivery.id,
+        entidad_label: [delivery.recipient_name, delivery.equipment_asset].filter(Boolean).join(" · "),
+        valor_anterior: delivery.document_name || delivery.document_url || null,
+        valor_nuevo: documentName || documentUrl,
+        fecha: new Date().toISOString(),
+        created_by: req.identity.email,
+        created_by_id: req.identity.subject,
+      },
+    }),
+  ]);
+  res.json(safeRecord(updated));
 }));
 
 app.post("/api/functions/inventoryReports", asyncRoute(async (_req, res) => {

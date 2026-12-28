@@ -108,6 +108,8 @@ model Equipment {
   ocs_lastdate            String?
   ocs_is_outdated         Boolean              @default(false)
   ocs_days_without_report Float?
+  auto_baja_previous_status String?
+  auto_baja_at            String?
   created_date            DateTime             @default(now())
   updated_date            DateTime             @updatedAt
   created_by              String?
@@ -145,6 +147,8 @@ model Delivery {
   acceptance_token_hash     String?
   acceptance_token_issued_at DateTime?
   acceptance_token_expires_at DateTime?
+  document_url              String?
+  document_name             String?
   created_date              DateTime  @default(now())
   updated_date              DateTime  @updatedAt
   created_by                String?

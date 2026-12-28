@@ -66,27 +66,42 @@ const severityMeta = {
 };
 
 const severityOrder = ["critical", "warning", "info"];
+// Orden de lectura dentro de cada prioridad: primero lo que afecta a personas y contratos.
+const categoryOrder = ["delivery", "ocs", "hardware", "stock", "data"];
+const GROUP_OPEN_LIMIT = 5;
 
-function AlertRow({ alert, rowAccent }) {
+function groupAlerts(items) {
+  const groups = new Map();
+  for (const alert of items) {
+    const key = alert.group || alert.category;
+    if (!groups.has(key)) {
+      groups.set(key, { key, label: alert.groupLabel || alert.title, category: alert.category, items: [] });
+    }
+    groups.get(key).items.push(alert);
+  }
+  const rank = (category) => {
+    const index = categoryOrder.indexOf(category);
+    return index === -1 ? categoryOrder.length : index;
+  };
+  return [...groups.values()].sort((left, right) => rank(left.category) - rank(right.category)
+    || right.items.length - left.items.length
+    || left.label.localeCompare(right.label));
+}
+
+function AlertRow({ alert }) {
   const content = (
-    <div className={`group flex items-start gap-3 rounded-lg border border-border border-l-4 bg-background px-4 py-3 transition-colors hover:bg-muted/40 ${rowAccent}`}>
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="font-medium leading-5 text-foreground">{alert.title}</p>
-          <Badge variant="outline" className="h-5 bg-background px-1.5 text-[10px] font-normal">
-            {categoryLabels[alert.category] || alert.category}
-          </Badge>
-        </div>
-        <div className="mt-1 flex flex-col gap-0.5 text-sm text-muted-foreground sm:flex-row sm:items-center sm:gap-2">
-          {alert.assetNumber && (
-            <span className="shrink-0 font-mono text-xs text-foreground">{alert.assetNumber}</span>
-          )}
-          {alert.assetNumber && alert.description && <span className="hidden sm:inline">·</span>}
-          {alert.description && <span className="line-clamp-2">{alert.description}</span>}
-        </div>
+    <div className="group flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-muted/40">
+      <span className="w-28 shrink-0 truncate font-mono text-xs font-medium text-foreground sm:w-36">
+        {alert.assetNumber || "—"}
+      </span>
+      <div className="min-w-0 flex-1 text-sm">
+        <span className="text-foreground">{alert.title}</span>
+        {alert.description && (
+          <span className="block truncate text-xs text-muted-foreground sm:ml-2 sm:inline">{alert.description}</span>
+        )}
       </div>
       {alert.href && (
-        <span className="mt-0.5 flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
+        <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
           <span className="hidden sm:inline">Ver equipo</span>
           <ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
         </span>
@@ -97,6 +112,40 @@ function AlertRow({ alert, rowAccent }) {
   return alert.href ? (
     <Link to={alert.href} className="block">{content}</Link>
   ) : content;
+}
+
+function AlertGroups({ items, rowAccent, expandAll }) {
+  const groups = groupAlerts(items);
+  const defaultOpen = expandAll
+    ? groups.map((group) => group.key)
+    : groups.filter((group) => groups.length === 1 || group.items.length <= GROUP_OPEN_LIMIT).map((group) => group.key);
+
+  return (
+    <Accordion type="multiple" defaultValue={defaultOpen} className="space-y-2">
+      {groups.map((group) => (
+        <AccordionItem
+          key={group.key}
+          value={group.key}
+          className={`overflow-hidden rounded-lg border border-border border-l-4 bg-background ${rowAccent}`}
+        >
+          <AccordionTrigger className="px-4 py-2.5 hover:no-underline">
+            <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
+              <span className="font-medium text-foreground">{group.label}</span>
+              <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold text-foreground">{group.items.length}</span>
+              <Badge variant="outline" className="hidden h-5 px-1.5 text-[10px] font-normal sm:inline-flex">
+                {categoryLabels[group.category] || group.category}
+              </Badge>
+            </div>
+          </AccordionTrigger>
+          <AccordionContent className="pb-0">
+            <div className="divide-y border-t">
+              {group.items.map((alert) => <AlertRow key={alert.id} alert={alert} />)}
+            </div>
+          </AccordionContent>
+        </AccordionItem>
+      ))}
+    </Accordion>
+  );
 }
 
 export default function Alerts() {
@@ -131,6 +180,7 @@ export default function Alerts() {
     const columns = [
       textColumn("Severidad", (row) => severityMeta[row.severity]?.label || row.severity, 14),
       textColumn("Categoría", (row) => categoryLabels[row.category] || row.category, 20),
+      textColumn("Grupo", (row) => row.groupLabel, 40),
       textColumn("Alerta", (row) => row.title, 42),
       textColumn("Activo", (row) => row.assetNumber, 18),
       textColumn("Detalle", (row) => row.description, 60),
@@ -255,11 +305,12 @@ export default function Alerts() {
                   </div>
                 </AccordionTrigger>
                 <AccordionContent className="px-2 pb-2">
-                  <div className="space-y-2">
-                    {items.map((alert) => (
-                      <AlertRow key={alert.id} alert={alert} rowAccent={meta.rowAccent} />
-                    ))}
-                  </div>
+                  <AlertGroups
+                    key={search.trim() ? "search" : "browse"}
+                    items={items}
+                    rowAccent={meta.rowAccent}
+                    expandAll={Boolean(search.trim())}
+                  />
                 </AccordionContent>
               </AccordionItem>
             );

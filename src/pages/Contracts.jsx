@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, FileText, Loader2, Search } from "lucide-react";
+import { CheckCircle2, FileText, Loader2, Paperclip, Search } from "lucide-react";
 
 import { base44 } from "@/api/base44Client";
 import {
@@ -59,6 +59,74 @@ function confirmationCopy(status, count) {
     title: `Cambiar ${count} ${plural} a ${label}`,
     description: "El cambio afecta únicamente al contrato y quedará registrado en la auditoría; no modifica el estado del equipo.",
   };
+}
+
+function DocumentActions({ delivery, isAdmin, onAttached }) {
+  const inputRef = useRef(null);
+  const attachMutation = useMutation({
+    mutationFn: async (file) => {
+      const uploaded = await base44.integrations.Core.UploadFile({ file });
+      return base44.functions.invoke("attachDeliveryDocument", {
+        deliveryId: delivery.id,
+        document_url: uploaded.file_url,
+        document_name: file.name,
+      });
+    },
+    onSuccess: () => {
+      onAttached();
+      toast({ title: "PDF adjuntado", description: "El documento quedó asociado al contrato." });
+    },
+    onError: (error) => toast({ title: "No se pudo adjuntar el PDF", description: error.message, variant: "destructive" }),
+  });
+
+  const pickFile = (file) => {
+    if (inputRef.current) inputRef.current.value = "";
+    if (!file) return;
+    if (!(file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf"))) {
+      toast({ title: "Archivo no válido", description: "Solo se pueden adjuntar archivos PDF", variant: "destructive" });
+      return;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      toast({ title: "Archivo demasiado grande", description: "El PDF puede pesar hasta 20 MB", variant: "destructive" });
+      return;
+    }
+    attachMutation.mutate(file);
+  };
+
+  return (
+    <>
+      {delivery.document_url && (
+        <Button asChild variant="ghost" size="sm" className="h-8 gap-1 text-xs">
+          <a href={delivery.document_url} target="_blank" rel="noopener noreferrer" title={delivery.document_name || "PDF de la entrega"}>
+            <FileText className="h-3.5 w-3.5 text-red-600" />
+            <span className="hidden sm:inline">Ver PDF</span>
+          </a>
+        </Button>
+      )}
+      {isAdmin && (
+        <>
+          <input
+            ref={inputRef}
+            type="file"
+            accept="application/pdf,.pdf"
+            className="hidden"
+            onChange={(event) => pickFile(event.target.files?.[0] || null)}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-8 gap-1 text-xs"
+            disabled={attachMutation.isPending}
+            onClick={() => inputRef.current?.click()}
+            title={delivery.document_url ? "Reemplazar el PDF adjunto" : "Adjuntar un PDF"}
+          >
+            {attachMutation.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}
+            <span className="hidden xl:inline">{delivery.document_url ? "Reemplazar PDF" : "Adjuntar PDF"}</span>
+          </Button>
+        </>
+      )}
+    </>
+  );
 }
 
 export default function Contracts() {
@@ -317,7 +385,12 @@ export default function Contracts() {
                       <p className="mt-1 text-[11px] text-muted-foreground">{formatDate(delivery.acceptance_date)}</p>
                     )}
                   </TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="whitespace-nowrap text-right">
+                    <DocumentActions
+                      delivery={delivery}
+                      isAdmin={isAdmin}
+                      onAttached={() => queryClient.invalidateQueries({ queryKey: ["deliveries"] })}
+                    />
                     <Button
                       variant="ghost"
                       size="sm"

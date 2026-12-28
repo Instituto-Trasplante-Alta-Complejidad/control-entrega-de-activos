@@ -109,6 +109,7 @@ function ocsConfiguration() {
     deleteAfterDays: daysSetting(process.env.OCS_DELETE_AFTER_DAYS, 365),
     // Si falla la lectura de demasiados equipos, no se aplican bajas ni borrados en esa corrida.
     maxErrorRatioForLifecycle: 0.1,
+    dedupeEquipment: process.env.OCS_DEDUPE_EQUIPMENT !== "false",
   };
 }
 
@@ -458,6 +459,9 @@ async function performSync(prisma, log, actor) {
 
     // Fase 4: vincular y actualizar en orden determinista, del reporte más reciente al más viejo.
     candidates.sort((a, b) => b.time - a.time || a.candidate.ocs_id - b.candidate.ocs_id);
+    if (config.dedupeEquipment) {
+      details.equipment_duplicates = await removeDuplicateEquipment(prisma, actor);
+    }
     const existingRecords = await prisma.equipment.findMany();
     const indexes = buildIndexes(existingRecords);
     const claimedEquipmentIds = new Set();
@@ -552,6 +556,97 @@ async function performSync(prisma, log, actor) {
   }
 }
 
+// Fichas de la app que representan el mismo equipo: mismo número de activo (sin distinguir
+// mayúsculas ni sufijo de dominio) o mismo ID de OCS. Se conserva la que reportó a OCS más
+// recientemente; las demás se borran pasando antes su historial y sus puntos de mapa a la que
+// queda, con constancia en audit_log. Una ficha con entregas nunca se borra: queda informada para
+// resolver a mano. El número de serie no se usa porque hay equipos distintos con series genéricas.
+async function removeDuplicateEquipment(prisma, actor) {
+  const records = await prisma.equipment.findMany();
+  const deliveryCounts = new Map(
+    (await prisma.delivery.groupBy({ by: ["equipment_id"], _count: { _all: true } }))
+      .map((row) => [row.equipment_id, row._count._all]),
+  );
+
+  // Unión de fichas conectadas por activo o por ID de OCS.
+  const parent = new Map(records.map((record) => [record.id, record.id]));
+  const find = (id) => {
+    while (parent.get(id) !== id) {
+      parent.set(id, parent.get(parent.get(id)));
+      id = parent.get(id);
+    }
+    return id;
+  };
+  const firstByKey = new Map();
+  for (const record of records) {
+    for (const key of [
+      assetKey(record.asset_number) ? `asset:${assetKey(record.asset_number)}` : null,
+      record.ocs_id !== null && record.ocs_id !== undefined ? `ocs:${record.ocs_id}` : null,
+    ]) {
+      if (!key) continue;
+      if (!firstByKey.has(key)) firstByKey.set(key, record.id);
+      else parent.set(find(record.id), find(firstByKey.get(key)));
+    }
+  }
+  const groups = new Map();
+  for (const record of records) {
+    const root = find(record.id);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(record);
+  }
+
+  const summary = { deleted: [], kept_with_deliveries: [] };
+  const now = new Date().toISOString();
+  const time = (record) => parseOcsDate(record.ocs_lastdate)?.getTime() ?? -Infinity;
+
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    group.sort((a, b) => (time(b) - time(a)) || (deliveryCounts.get(b.id) || 0) - (deliveryCounts.get(a.id) || 0)
+      || new Date(b.updated_date).getTime() - new Date(a.updated_date).getTime());
+    const [keeper, ...duplicates] = group;
+
+    for (const duplicate of duplicates) {
+      const item = {
+        asset: duplicate.asset_number,
+        ocs_id: duplicate.ocs_id,
+        lastdate: duplicate.ocs_lastdate,
+        assigned_to: duplicate.assigned_to,
+        kept_id: keeper.id,
+        kept_lastdate: keeper.ocs_lastdate,
+      };
+      if (deliveryCounts.get(duplicate.id)) {
+        summary.kept_with_deliveries.push(item);
+        continue;
+      }
+      await prisma.$transaction([
+        prisma.equipmentChangeLog.updateMany({ where: { equipment_id: duplicate.id }, data: { equipment_id: keeper.id } }),
+        prisma.mapaPunto.updateMany({ where: { equipo_id: duplicate.id }, data: { equipo_id: keeper.id } }),
+        prisma.auditLog.create({
+          data: {
+            usuario_email: actor,
+            accion: "borrado_duplicado_ocs",
+            entidad: "Equipment",
+            entidad_id: duplicate.id,
+            entidad_label: [duplicate.asset_number, duplicate.serial_number].filter(Boolean).join(" · "),
+            valor_anterior: JSON.stringify({
+              status: duplicate.status, assigned_to: duplicate.assigned_to, department: duplicate.department,
+              brand: duplicate.brand, model: duplicate.model, serial_number: duplicate.serial_number,
+              ocs_id: duplicate.ocs_id, ocs_lastdate: duplicate.ocs_lastdate, comments: duplicate.comments,
+            }),
+            valor_nuevo: keeper.id,
+            observacion: `Ficha duplicada; se conserva la que reportó a OCS más recientemente (${keeper.ocs_lastdate || "sin fecha"})`,
+            fecha: now,
+            created_by: actor,
+          },
+        }),
+        prisma.equipment.delete({ where: { id: duplicate.id } }),
+      ]);
+      summary.deleted.push(item);
+    }
+  }
+  return summary;
+}
+
 function lifecycleItem(record, age) {
   return {
     asset: record.asset_number,
@@ -582,8 +677,23 @@ async function applyLifecycleRules(prisma, config, counters, actor) {
       .map((delivery) => delivery.equipment_id),
   );
   const now = new Date().toISOString();
+  // Fichas que todavía comparten activo o ID de OCS (p. ej., duplicados con entregas): su fecha
+  // puede estar vieja por el conflicto, así que la regla no actúa sobre ellas.
+  const shared = new Map();
+  for (const record of linked) {
+    for (const key of [`ocs:${record.ocs_id}`, `asset:${assetKey(record.asset_number)}`]) {
+      shared.set(key, (shared.get(key) || 0) + 1);
+    }
+  }
+  const isShared = (record) => (shared.get(`ocs:${record.ocs_id}`) || 0) > 1
+    || (assetKey(record.asset_number) && (shared.get(`asset:${assetKey(record.asset_number)}`) || 0) > 1);
+  summary.skipped_shared = [];
 
   for (const record of linked) {
+    if (isShared(record)) {
+      if (summary.skipped_shared.length < limit) summary.skipped_shared.push({ asset: record.asset_number, ocs_id: record.ocs_id });
+      continue;
+    }
     const age = reportAge(record.ocs_lastdate);
     const status = String(record.status || "").toLowerCase();
     const autoBaja = Boolean(record.auto_baja_previous_status);

@@ -22,6 +22,18 @@ OCS **no modifica** la persona asignada, el sector, la sede, el plano, los
 comentarios ni los periféricos. Cada cambio técnico se registra en
 `equipment_change_log` con origen `ocs`.
 
+## Fichas duplicadas
+
+Antes de vincular, cada sincronización busca fichas de la app que representen el
+mismo equipo: mismo número de activo (sin distinguir mayúsculas ni sufijo de
+dominio) o mismo ID de OCS. Se conserva la que reportó a OCS más recientemente;
+las demás se borran, pasando antes su historial de cambios y sus puntos de mapa
+a la ficha que queda, con constancia en `audit_log` (`borrado_duplicado_ocs`,
+con los datos de la ficha borrada). Una ficha duplicada con entregas nunca se
+borra: queda informada en `ocs_sync_log.error_details` (`equipment_duplicates`)
+para resolverla a mano. El número de serie no se usa para esto. Se desactiva
+con `OCS_DEDUPE_EQUIPMENT=false`.
+
 ## Baja y borrado automáticos
 
 Se aplican al final de cada sincronización, solo a equipos vinculados a OCS:
@@ -36,7 +48,7 @@ Se aplican al final de cada sincronización, solo a equipos vinculados a OCS:
   (`borrado_automatico_ocs`). Si tiene entregas, queda en `baja` para conservar
   el historial de contratos.
 
-Un equipo sin fecha de reporte no se da de baja ni se borra. Si en una corrida
+Un equipo sin fecha de reporte, o cuya ficha comparte activo o ID de OCS con otra, no se da de baja ni se borra. Si en una corrida
 falla la lectura de más del 10 % de los equipos, no se aplica ninguna de estas
 reglas. El detalle de cada corrida queda en `ocs_sync_log.error_details`
 (`lifecycle`). Cada regla se desactiva con el valor `0`.

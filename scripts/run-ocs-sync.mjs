@@ -10,6 +10,14 @@ try {
     updated: result.updated,
     created: result.created,
     warnings: result.errors,
+    duplicates_removed: (() => {
+      try {
+        const duplicates = JSON.parse(result.error_details || "{}").equipment_duplicates;
+        return duplicates ? { deleted: duplicates.deleted.length, kept_with_deliveries: duplicates.kept_with_deliveries.length } : undefined;
+      } catch {
+        return undefined;
+      }
+    })(),
     lifecycle: (() => {
       try {
         const lifecycle = JSON.parse(result.error_details || "{}").lifecycle || {};

@@ -171,17 +171,43 @@ function reportAge(value) {
   return { hours, days: hours / 24 };
 }
 
-// Misma convención que ocs_export_equipos_120d_excel.py, validada contra esta instancia de OCS.
+// OCS informa DISKSIZE en MB (MiB): un disco de 240 GB llega como 228934. Se muestra en GB
+// decimales, como figura en la etiqueta del disco (240 GB, 512 GB, 1 TB).
 function diskSizeInGb(value) {
-  const sizeKb = Number(value);
-  return Number.isFinite(sizeKb) && sizeKb > 0 ? `${Math.round(sizeKb / 1024 / 1024)} GB` : "";
+  const sizeMb = Number(value);
+  if (!Number.isFinite(sizeMb) || sizeMb <= 0) return "";
+  const gb = (sizeMb * 1024 * 1024) / 1e9;
+  if (gb >= 1000) return `${Number((gb / 1000).toFixed(1))} TB`;
+  return `${Math.round(gb)} GB`;
 }
 
+// El modelo del disco llega en NAME (MODEL suele ser "//./PHYSICALDRIVE0"). La mayoría de los SSD
+// no dicen "SSD" en el nombre, así que se reconocen por familia de modelo (relevado en OCS, 2026-12).
+const NVME_MODELS = [
+  /NVME|\bNVM\b/, /^KINGSTON SNV/, /^SAMSUNG MZ(VL|AL|9)/, /^UMIS RP/, /KIOXIA|^KBG|^KXG/,
+  /^SK ?HYNIX[_ ]?(HFS\d+GE|BC|PC)/, /^BC\d{3}/, /^MICRON MTFDK(CD|BA|BB)/, /^INTEL SSDPE/,
+  /^WDC? PC SN/, /^WD (GREEN|BLUE|BLACK) SN/, /^ADATA LEGEND/, /^HS-SSD-(FUTURE|WAVE\(P\))/,
+];
+const SSD_MODELS = [
+  /SSD|SOLID/, /^KINGSTON (SA400|SUV|SKC|SEDC)/, /^WDC? WDS/, /^ADATA S[UX]/, /^PNY CS/,
+  /^CT\d+(MX|BX)/, /^SAMSUNG MZ7/, /^MICRON MTFDDA/,
+];
+const HDD_MODELS = [
+  /^ST\d{3,5}(DM|LM|VX|NM|DX|VM|AS)/, /^WDC? WD\d/, /^TOSHIBA (DT|MQ|HDW|MG)/, /^HGST/, /^HITACHI/,
+  /^SAMSUNG HD\d/, /^MAXTOR/,
+];
+
+// "NVMe" | "SSD" | "HDD"; null si hay disco pero el modelo no se reconoce (mejor sin dato que un
+// HDD falso); undefined si no hay disco.
 function storageType(entry) {
-  const text = `${entry.TYPE || ""} ${entry.MODEL || ""}`.toUpperCase();
-  if (text.includes("NVME") || text.includes("NVM")) return "NVMe";
-  if (text.includes("SSD") || text.includes("SOLID")) return "SSD";
-  return text.trim() ? "HDD" : "";
+  const name = String(entry.NAME || "").trim().toUpperCase();
+  const model = String(entry.MODEL || "").trim().toUpperCase();
+  const text = name || (model.startsWith("//") ? "" : model);
+  if (!text) return entry && Number(entry.DISKSIZE) > 0 ? null : undefined;
+  if (NVME_MODELS.some((pattern) => pattern.test(text))) return "NVMe";
+  if (SSD_MODELS.some((pattern) => pattern.test(text))) return "SSD";
+  if (HDD_MODELS.some((pattern) => pattern.test(text))) return "HDD";
+  return null;
 }
 
 const nonFixedStorage = /CD-?ROM|DVD|REMOVABLE|EXTRA[ÍI]BLE|USB|CARD READER|LECTOR|FLASH|FLOPPY/;
@@ -303,6 +329,12 @@ function changedData(existing, candidate) {
   const audit = [];
   for (const field of technicalFields) {
     const value = candidate[field];
+    // Disco presente pero de tipo desconocido: se borra el tipo anterior (antes todo quedaba "HDD").
+    if (field === "storage_type" && value === null && existing.storage_type) {
+      data.storage_type = null;
+      audit.push({ field, before: existing.storage_type, after: "" });
+      continue;
+    }
     if (value === "" || value === null || value === undefined || Number.isNaN(value)) continue;
     if (comparable(existing[field]) === comparable(value)) continue;
     // Mismo equipo escrito distinto (mayúsculas, sufijo de dominio): no reescribir el activo.

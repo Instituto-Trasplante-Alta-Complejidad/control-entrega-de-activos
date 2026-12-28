@@ -139,6 +139,7 @@ export async function getInventoryInsights(prisma) {
   const warningHours = numberFromEnvironment("OCS_WARNING_HOURS", 24);
   const criticalHours = numberFromEnvironment("OCS_CRITICAL_DAYS", 7) * 24;
   const minimumRamGb = numberFromEnvironment("MIN_RAM_GB", 8);
+  const diskFullPercent = numberFromEnvironment("DISK_FULL_PERCENT", 90);
   const oldOperatingSystems = String(process.env.OLD_OS_PATTERNS || "windows xp,windows vista,windows 7,windows 8")
     .split(",")
     .map((value) => value.trim().toLowerCase())
@@ -246,6 +247,23 @@ export async function getInventoryInsights(prisma) {
         group: "hdd",
         groupLabel: "Almacenamiento HDD",
         description: "Candidato a actualización a SSD o NVMe.",
+        assetNumber: asset,
+        equipmentId: item.id,
+        href,
+      });
+    }
+
+    const diskUsed = Number(item.storage_used_percent);
+    if (item.storage_used_percent !== null && item.storage_used_percent !== undefined && Number.isFinite(diskUsed) && diskUsed >= diskFullPercent) {
+      addAlert(alerts, {
+        id: `disk-full-${item.id}`,
+        severity: diskUsed >= 97 ? "critical" : "warning",
+        category: "hardware",
+        title: `Disco ocupado al ${Math.round(diskUsed)} %`,
+        description: [item.storage_capacity, item.storage_type].filter(Boolean).join(" ") || "Unidad del sistema",
+        group: diskUsed >= 97 ? "disk-full-97" : "disk-full",
+        groupLabel: diskUsed >= 97 ? "Disco del sistema ocupado al 97 % o más" : `Disco del sistema ocupado al ${diskFullPercent} % o más`,
+        sortValue: diskUsed,
         assetNumber: asset,
         equipmentId: item.id,
         href,

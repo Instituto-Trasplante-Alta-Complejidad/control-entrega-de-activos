@@ -71,9 +71,14 @@ Las coincidencias ambiguas se omiten y se registran como advertencias.
   `^AR2150[LD]\d+$`) y haya reportado dentro del plazo de baja (60 días). Los
   demás se informan como descubiertos. Desde Nueva entrega también se puede dar de
   alta un equipo puntual desde OCS.
-- **Usuarios de Sistemas:** cuentas `adm.*`, miembros del grupo de IT en AD
-  (`APP_ADMIN_GROUP`, `/ARR-ITAC-IT`) que entraron alguna vez a Activos (Keycloak
-  informa su usuario de AD en cada ingreso) y la lista `OCS_IT_USERS`.
+- **Usuarios de Sistemas:**
+  - cuentas `adm.*`;
+  - miembros de los grupos de Sistemas en AD, leídos de `sistemas-ad.txt` en la carpeta de
+    datos. Ese archivo lo escribe cada hora ARAPP12 (unido al dominio, vía SSSD y sin
+    credenciales propias) con `deploy/sistemas-ad.sh` y el timer
+    `deploy/systemd/activos-sistemas-ad.timer`. Grupos en `SISTEMAS_AD_GROUPS`;
+  - miembros de `/ARR-ITAC-IT` que entraron a Activos (Keycloak informa su usuario de AD);
+  - la lista `OCS_IT_USERS`.
 - **Alta con usuario:** si el usuario que informa OCS para un equipo nuevo no es de
   Sistemas, el equipo ya está entregado y se da de alta como `asignado` a ese usuario.
 - **Asignación:** un equipo `disponible` que informa un usuario que no es de Sistemas
@@ -81,6 +86,16 @@ Las coincidencias ambiguas se omiten y se registran como advertencias.
 - **Devoluciones:** cuando un equipo vuelve a `disponible` a mano, se anota el usuario
   que informa OCS en ese momento (`ocs_return_user`) y no se le reasigna; se asigna
   recién cuando aparece otra persona.
+
+## Año aproximado y uso de disco
+
+- **Año aprox.** (`year_estimate`): el más antiguo entre el año de la fecha del BIOS y el del
+  alta del agente en OCS (`DEVICEID`). Es aproximado: el BIOS cambia de fecha si se
+  actualiza y el alta, si se reinstala el equipo.
+- **Disco ocupado** (`storage_used_percent`): % usado de la unidad del sistema (C:), según
+  las unidades lógicas de OCS. Con 90 % o más (`DISK_FULL_PERCENT`) aparece una alerta.
+- En Alertas, la pestaña "Buscar equipos" filtra por RAM, año, disco ocupado, tipo de
+  disco, tipo de equipo y estado, y exporta a Excel.
 
 ## RAM
 

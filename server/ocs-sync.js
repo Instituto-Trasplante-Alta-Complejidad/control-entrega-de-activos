@@ -23,7 +23,13 @@ const technicalFields = [
   "ocs_lastdate",
   "ocs_is_outdated",
   "ocs_days_without_report",
+  "year_estimate",
+  "bios_date",
+  "storage_used_percent",
 ];
+
+// Campos que cambian solos en cada corrida y no cuentan como "actualizado".
+const volatileFields = new Set(["ocs_days_without_report", "storage_used_percent"]);
 
 const auditedFields = new Set([
   "asset_number",
@@ -114,6 +120,8 @@ function ocsConfiguration() {
     // pasarían a baja enseguida). Evita dar de alta servidores, VMs o nombres temporales.
     itGroup: process.env.APP_ADMIN_GROUP || "/ARR-ITAC-IT",
     itUsers: String(process.env.OCS_IT_USERS || "").split(",").map(normalizeUser).filter(Boolean),
+    itUsersFile: process.env.OCS_IT_USERS_FILE
+      || (process.env.STORAGE_PATH ? `${process.env.STORAGE_PATH.replace(/\/+$/, "")}/sistemas-ad.txt` : ""),
     createNamePattern: new RegExp(process.env.OCS_CREATE_NAME_PATTERN || "^AR2150[LD]\\d+$", "i"),
   };
 }
@@ -251,7 +259,34 @@ function inferType(assetNumber) {
   return normalizeKey(assetNumber).startsWith("AR2150L") ? "notebook" : "cpu";
 }
 
-function normalizeOcsRecord(computerId, hardware, bios, storages, memories) {
+// Año de una fecha de OCS en cualquiera de sus formatos (dd/mm/aaaa, mm/dd/aaaa, aaaa-mm-dd).
+function yearOf(value) {
+  const match = String(value || "").match(/(?:^|\D)((?:19|20)\d{2})(?:\D|$)/);
+  const year = match ? Number(match[1]) : null;
+  return year && year >= 1995 && year <= new Date().getFullYear() ? year : null;
+}
+
+// Año aproximado del equipo: el más antiguo entre la fecha del BIOS (cambia si se actualiza el
+// BIOS) y el alta del agente en OCS (DEVICEID termina en AAAA-MM-DD-hh-mm-ss; cambia al reinstalar).
+function estimateYear(hardware, biosEntry) {
+  const deviceYear = yearOf(String(hardware.DEVICEID || "").match(/(\d{4})-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}$/)?.[1]);
+  const years = [yearOf(biosEntry.BDATE), deviceYear].filter(Boolean);
+  return years.length ? Math.min(...years) : null;
+}
+
+// % ocupado de la unidad del sistema (C:, o la unidad fija más grande). OCS informa MB.
+function systemDriveUsage(drives) {
+  const list = (Array.isArray(drives) ? drives : [drives])
+    .filter((drive) => drive && Number(drive.TOTAL) > 0 && !/CD|REMOVABLE|NETWORK/i.test(String(drive.TYPE || "")));
+  const drive = list.find((item) => String(item.LETTER || "").toUpperCase().startsWith("C"))
+    || list.sort((a, b) => Number(b.TOTAL) - Number(a.TOTAL))[0];
+  if (!drive) return null;
+  const total = Number(drive.TOTAL);
+  const free = Math.min(Math.max(Number(drive.FREE) || 0, 0), total);
+  return Math.round(((total - free) / total) * 1000) / 10;
+}
+
+function normalizeOcsRecord(computerId, hardware, bios, storages, memories, drives = null) {
   const biosEntry = firstRecord(bios);
   const storageEntry = primaryStorage(storages);
   const memoryList = Array.isArray(memories) ? memories : [];
@@ -285,6 +320,9 @@ function normalizeOcsRecord(computerId, hardware, bios, storages, memories) {
     operating_system: String(hardware.OSNAME || "").trim(),
     ocs_id: Number(computerId),
     ocs_lastdate: lastDate,
+    year_estimate: estimateYear(hardware, biosEntry),
+    bios_date: String(biosEntry.BDATE || "").trim(),
+    storage_used_percent: systemDriveUsage(drives),
     ocs_is_outdated: age.hours === null,
     ocs_days_without_report: age.days,
   };
@@ -388,7 +426,7 @@ async function updateExisting(prisma, existing, candidate, actor) {
   }
   const [record] = await prisma.$transaction(operations);
   // Los días sin reporte cambian en cada corrida; no cuentan como "actualizado".
-  const updated = Object.keys(data).some((field) => field !== "ocs_days_without_report");
+  const updated = Object.keys(data).some((field) => !volatileFields.has(field));
   return { updated, record };
 }
 
@@ -413,6 +451,19 @@ const RETURNED_MARKER = "__devuelto__";
 
 async function loadItUsers(prisma, config) {
   const users = new Set(config.itUsers);
+  // Miembros del grupo de Sistemas en AD: ARAPP12 (unido al dominio) los escribe cada hora en este
+  // archivo con "getent group"; ver docs/OCS-INTEGRATION.md. Si falta, se usan las otras fuentes.
+  if (config.itUsersFile) {
+    try {
+      const text = await fs.promises.readFile(config.itUsersFile, "utf8");
+      for (const line of text.split(/[\r\n,]+/)) {
+        const name = normalizeUser(line);
+        if (name) users.add(name);
+      }
+    } catch (error) {
+      if (error.code !== "ENOENT") console.error("No se pudo leer la lista de Sistemas de AD:", error.message);
+    }
+  }
   const appUsers = await prisma.appUser.findMany({ select: { displayName: true, groups: true } });
   for (const user of appUsers) {
     const groups = Array.isArray(user.groups) ? user.groups : [];
@@ -559,12 +610,13 @@ async function performSync(prisma, log, actor) {
     // serie, disco y memoria nunca se actualizaban y no podían vincularse por número de serie.
     const candidates = [];
     await mapWithConcurrency([...byHost.values()], config.concurrency, async ({ computerId, hardware, time }) => {
-      const [biosResult, storagesResult, memoriesResult] = await Promise.allSettled([
+      const [biosResult, storagesResult, memoriesResult, drivesResult] = await Promise.allSettled([
         fetchSection(config, computerId, "bios"),
         fetchSection(config, computerId, "storages"),
         fetchSection(config, computerId, "memories"),
+        fetchSection(config, computerId, "drives"),
       ]);
-      for (const result of [biosResult, storagesResult, memoriesResult]) {
+      for (const result of [biosResult, storagesResult, memoriesResult, drivesResult]) {
         if (result.status === "rejected") recordError(counters, details, computerId, result.reason);
       }
       const candidate = normalizeOcsRecord(
@@ -573,6 +625,7 @@ async function performSync(prisma, log, actor) {
         biosResult.status === "fulfilled" ? biosResult.value : null,
         storagesResult.status === "fulfilled" ? storagesResult.value : null,
         memoriesResult.status === "fulfilled" ? memoriesResult.value : null,
+        drivesResult.status === "fulfilled" ? drivesResult.value : null,
       );
       const age = reportAge(candidate.ocs_lastdate);
       candidate.ocs_is_outdated = age.hours === null || age.hours > config.warningHours;
@@ -1069,12 +1122,13 @@ export async function createEquipmentFromOcs(prisma, { asset, serial }, actor) {
   }
   if (!best) throw Object.assign(new Error("El equipo no figura en OCS"), { status: 404 });
 
-  const [bios, storages, memories] = await Promise.all([
+  const [bios, storages, memories, drives] = await Promise.all([
     fetchSection(config, best.computerId, "bios").catch(() => null),
     fetchSection(config, best.computerId, "storages").catch(() => null),
     fetchSection(config, best.computerId, "memories").catch(() => null),
+    fetchSection(config, best.computerId, "drives").catch(() => null),
   ]);
-  const candidate = normalizeOcsRecord(best.computerId, best.hardware, bios, storages, memories);
+  const candidate = normalizeOcsRecord(best.computerId, best.hardware, bios, storages, memories, drives);
   const age = reportAge(candidate.ocs_lastdate);
   candidate.ocs_is_outdated = age.hours === null || age.hours > config.warningHours;
   if (candidate.storage_type === null) delete candidate.storage_type;

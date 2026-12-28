@@ -1,0 +1,10 @@
+[Unit]
+Description=Activos: actualizar cada hora la lista de Sistemas desde AD
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+Unit=activos-sistemas-ad.service
+
+[Install]
+WantedBy=timers.target

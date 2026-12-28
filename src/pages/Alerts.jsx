@@ -26,6 +26,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import EquipmentFinder from "@/components/alerts/EquipmentFinder";
 
 const categoryLabels = {
   ocs: "OCS",
@@ -354,103 +356,114 @@ export default function Alerts() {
         </Button>
       </div>
 
-      <Card>
-        <CardContent className="p-0">
-          <div className="grid grid-cols-3 divide-x">
-            {severityOrder.map((severity) => {
-              const meta = severityMeta[severity];
-              const Icon = meta.icon;
-              return (
-                <div key={severity} className="flex items-center gap-2 px-3 py-3 sm:px-5">
-                  <Icon className={`hidden h-5 w-5 sm:block ${meta.iconClass}`} />
-                  <div>
-                    <p className="text-xl font-bold leading-none">{filteredCounts[severity] || 0}</p>
-                    <p className="mt-1 text-[11px] text-muted-foreground sm:text-xs">{meta.label}</p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </CardContent>
-      </Card>
-
-      <AlertsOverview data={alertsQuery.data} onPickCategory={setCategory} activeCategory={category} />
-
-      <Card>
-        <CardContent className="p-4">
-          <div className="flex flex-col gap-3 md:flex-row">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                className="pl-9"
-                placeholder="Buscar activo, alerta o detalle..."
-                aria-label="Buscar alertas"
-              />
-            </div>
-            <Select value={category} onValueChange={setCategory}>
-              <SelectTrigger className="w-full md:w-52" aria-label="Filtrar alertas por categoría">
-                <SelectValue placeholder="Categoría" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Todas las categorías</SelectItem>
-                {Object.entries(categoryLabels).map(([value, label]) => (
-                  <SelectItem key={value} value={value}>{label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </CardContent>
-      </Card>
-
-      {alertsQuery.isError ? (
-        <Card className="border-red-200">
-          <CardContent className="py-10 text-center text-red-700">
-            {alertsQuery.error?.message || "No se pudieron cargar las alertas."}
-          </CardContent>
-        </Card>
-      ) : filtered.length === 0 ? (
-        <Card>
-          <CardContent className="py-14 text-center text-muted-foreground">
-            <CheckCircle2 className="mx-auto mb-3 h-11 w-11 text-green-500" />
-            No hay alertas que coincidan con los filtros.
-          </CardContent>
-        </Card>
-      ) : (
-        <Accordion type="multiple" defaultValue={["critical", "warning"]} className="space-y-3">
-          {severityOrder.map((severity) => {
-            const items = groupedAlerts[severity];
-            if (items.length === 0) return null;
-            const meta = severityMeta[severity];
-            const Icon = meta.icon;
-            return (
-              <AccordionItem key={severity} value={severity} className={`rounded-xl border px-0 ${meta.section}`}>
-                <AccordionTrigger className="px-4 py-3 hover:no-underline">
-                  <div className="flex items-center gap-3 text-left">
-                    <Icon className={`h-5 w-5 shrink-0 ${meta.iconClass}`} />
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-foreground">{meta.label}</span>
-                        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${meta.countClass}`}>{items.length}</span>
+      <Tabs defaultValue="alerts" className="space-y-5">
+        <TabsList>
+          <TabsTrigger value="alerts">Alertas</TabsTrigger>
+          <TabsTrigger value="finder">Buscar equipos</TabsTrigger>
+        </TabsList>
+        <TabsContent value="alerts" className="space-y-5">
+          <Card>
+            <CardContent className="p-0">
+              <div className="grid grid-cols-3 divide-x">
+                {severityOrder.map((severity) => {
+                  const meta = severityMeta[severity];
+                  const Icon = meta.icon;
+                  return (
+                    <div key={severity} className="flex items-center gap-2 px-3 py-3 sm:px-5">
+                      <Icon className={`hidden h-5 w-5 sm:block ${meta.iconClass}`} />
+                      <div>
+                        <p className="text-xl font-bold leading-none">{filteredCounts[severity] || 0}</p>
+                        <p className="mt-1 text-[11px] text-muted-foreground sm:text-xs">{meta.label}</p>
                       </div>
-                      <p className="mt-0.5 text-xs font-normal text-muted-foreground">{meta.helper}</p>
                     </div>
-                  </div>
-                </AccordionTrigger>
-                <AccordionContent className="px-2 pb-2">
-                  <AlertGroups
-                    key={search.trim() ? "search" : "browse"}
-                    items={items}
-                    rowAccent={meta.rowAccent}
-                    expandAll={Boolean(search.trim())}
+                  );
+                })}
+              </div>
+            </CardContent>
+          </Card>
+
+          <AlertsOverview data={alertsQuery.data} onPickCategory={setCategory} activeCategory={category} />
+
+          <Card>
+            <CardContent className="p-4">
+              <div className="flex flex-col gap-3 md:flex-row">
+                <div className="relative flex-1">
+                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    className="pl-9"
+                    placeholder="Buscar activo, alerta o detalle..."
+                    aria-label="Buscar alertas"
                   />
-                </AccordionContent>
-              </AccordionItem>
-            );
-          })}
-        </Accordion>
-      )}
+                </div>
+                <Select value={category} onValueChange={setCategory}>
+                  <SelectTrigger className="w-full md:w-52" aria-label="Filtrar alertas por categoría">
+                    <SelectValue placeholder="Categoría" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Todas las categorías</SelectItem>
+                    {Object.entries(categoryLabels).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>{label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </CardContent>
+          </Card>
+
+          {alertsQuery.isError ? (
+            <Card className="border-red-200">
+              <CardContent className="py-10 text-center text-red-700">
+                {alertsQuery.error?.message || "No se pudieron cargar las alertas."}
+              </CardContent>
+            </Card>
+          ) : filtered.length === 0 ? (
+            <Card>
+              <CardContent className="py-14 text-center text-muted-foreground">
+                <CheckCircle2 className="mx-auto mb-3 h-11 w-11 text-green-500" />
+                No hay alertas que coincidan con los filtros.
+              </CardContent>
+            </Card>
+          ) : (
+            <Accordion type="multiple" defaultValue={["critical", "warning"]} className="space-y-3">
+              {severityOrder.map((severity) => {
+                const items = groupedAlerts[severity];
+                if (items.length === 0) return null;
+                const meta = severityMeta[severity];
+                const Icon = meta.icon;
+                return (
+                  <AccordionItem key={severity} value={severity} className={`rounded-xl border px-0 ${meta.section}`}>
+                    <AccordionTrigger className="px-4 py-3 hover:no-underline">
+                      <div className="flex items-center gap-3 text-left">
+                        <Icon className={`h-5 w-5 shrink-0 ${meta.iconClass}`} />
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-foreground">{meta.label}</span>
+                            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${meta.countClass}`}>{items.length}</span>
+                          </div>
+                          <p className="mt-0.5 text-xs font-normal text-muted-foreground">{meta.helper}</p>
+                        </div>
+                      </div>
+                    </AccordionTrigger>
+                    <AccordionContent className="px-2 pb-2">
+                      <AlertGroups
+                        key={search.trim() ? "search" : "browse"}
+                        items={items}
+                        rowAccent={meta.rowAccent}
+                        expandAll={Boolean(search.trim())}
+                      />
+                    </AccordionContent>
+                  </AccordionItem>
+                );
+              })}
+            </Accordion>
+          )}
+        </TabsContent>
+        <TabsContent value="finder">
+          <EquipmentFinder />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

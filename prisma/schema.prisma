@@ -111,6 +111,9 @@ model Equipment {
   auto_baja_previous_status String?
   auto_baja_at            String?
   ocs_return_user         String?
+  year_estimate           Int?
+  bios_date               String?
+  storage_used_percent    Float?
   created_date            DateTime             @default(now())
   updated_date            DateTime             @updatedAt
   created_by              String?

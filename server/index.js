@@ -12,7 +12,7 @@ import { renderContractHtml } from "./contract-template.js";
 import { extractDeliveryFromPdf } from "./delivery-pdf.js";
 import { getEntityDefinition, parseFilter, parseSort, pickAllowed } from "./entity-registry.js";
 import { getInventoryInsights, getInventoryReports } from "./inventory-insights.js";
-import { isOcsSyncGloballyRunning, startOcsSync } from "./ocs-sync.js";
+import { createEquipmentFromOcs, isOcsSyncGloballyRunning, startOcsSync } from "./ocs-sync.js";
 import { prisma } from "./prisma.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -404,6 +404,14 @@ app.post("/api/functions/extractDeliveryPdf", requireAdmin, upload.single("file"
     equipment,
     matchedBy,
   });
+}));
+
+// Alta de un equipo que está en OCS pero no en el inventario (desde Nueva entrega).
+app.post("/api/functions/createEquipmentFromOcs", requireAdmin, asyncRoute(async (req, res) => {
+  const asset = typeof req.body?.asset === "string" ? req.body.asset.trim() : "";
+  const serial = typeof req.body?.serial === "string" ? req.body.serial.trim() : "";
+  const result = await createEquipmentFromOcs(prisma, { asset, serial }, req.identity.email || req.identity.subject);
+  res.status(result.created ? 201 : 200).json(result);
 }));
 
 app.post("/api/functions/attachDeliveryDocument", requireAdmin, asyncRoute(async (req, res) => {

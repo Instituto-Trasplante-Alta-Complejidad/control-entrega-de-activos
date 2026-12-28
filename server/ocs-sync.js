@@ -922,3 +922,80 @@ export async function runOcsSync(prisma, actor = "scheduled") {
   return activeSync;
 }
 
+
+// Da de alta en la app un equipo que existe en OCS pero no en el inventario (la sincronización no
+// crea equipos solos: OCS_CREATE_MISSING=false). Se usa desde Nueva entrega cuando el PDF nombra un
+// equipo que todavía no está cargado. Busca el ID de OCS en los "descubiertos" de la última
+// sincronización y, si no está, recorre OCS por hostname o serie. Si OCS tiene varios registros del
+// mismo equipo, usa el de reporte más reciente.
+export async function createEquipmentFromOcs(prisma, { asset, serial }, actor) {
+  const wantedAsset = assetKey(asset);
+  const wantedSerial = validSerial(serial).toUpperCase();
+  if (!wantedAsset && !wantedSerial) throw Object.assign(new Error("Falta el número de activo o de serie"), { status: 400 });
+
+  const sameEquipment = (record) => (wantedAsset && assetKey(record.asset_number) === wantedAsset)
+    || (wantedSerial && validSerial(record.serial_number).toUpperCase() === wantedSerial);
+  const existing = (await prisma.equipment.findMany()).find(sameEquipment);
+  if (existing) return { equipment: existing, created: false };
+
+  const config = ocsConfiguration();
+  const matches = (name, ssn) => (wantedAsset && assetKey(name) === wantedAsset)
+    || (wantedSerial && validSerial(ssn).toUpperCase() === wantedSerial);
+
+  let candidateIds = [];
+  const lastLog = await prisma.ocsSyncLog.findFirst({ where: { NOT: { error_details: null } }, orderBy: { created_date: "desc" } });
+  try {
+    const discovered = JSON.parse(lastLog?.error_details || "{}").discovered || [];
+    candidateIds = discovered.filter((item) => matches(item.asset, item.serial)).map((item) => item.computerId);
+  } catch {
+    candidateIds = [];
+  }
+
+  if (candidateIds.length === 0) {
+    const idResponse = await requestJson(config, "computers/listID");
+    const ids = Array.isArray(idResponse) ? idResponse.map((entry) => entry?.ID).filter((id) => id !== null && id !== undefined) : [];
+    await mapWithConcurrency(ids, config.concurrency, async (computerId) => {
+      try {
+        const hardware = await fetchSection(config, computerId, "hardware");
+        if (hardware && wantedAsset && assetKey(hardware.NAME) === wantedAsset) candidateIds.push(computerId);
+      } catch {
+        // un equipo que no responde no impide buscar el resto
+      }
+    });
+  }
+
+  let best = null;
+  for (const computerId of new Set(candidateIds)) {
+    const hardware = await fetchSection(config, computerId, "hardware");
+    if (!hardware) continue;
+    const time = parseOcsDate(hardware.LASTDATE)?.getTime() ?? -Infinity;
+    if (!best || time > best.time) best = { computerId, hardware, time };
+  }
+  if (!best) throw Object.assign(new Error("El equipo no figura en OCS"), { status: 404 });
+
+  const [bios, storages, memories] = await Promise.all([
+    fetchSection(config, best.computerId, "bios").catch(() => null),
+    fetchSection(config, best.computerId, "storages").catch(() => null),
+    fetchSection(config, best.computerId, "memories").catch(() => null),
+  ]);
+  const candidate = normalizeOcsRecord(best.computerId, best.hardware, bios, storages, memories);
+  const age = reportAge(candidate.ocs_lastdate);
+  candidate.ocs_is_outdated = age.hours === null || age.hours > config.warningHours;
+  if (candidate.storage_type === null) delete candidate.storage_type;
+
+  const created = await prisma.equipment.create({ data: creationData(candidate) });
+  await prisma.auditLog.create({
+    data: {
+      usuario_email: actor,
+      accion: "alta_desde_ocs",
+      entidad: "Equipment",
+      entidad_id: created.id,
+      entidad_label: [created.asset_number, created.serial_number].filter(Boolean).join(" · "),
+      valor_nuevo: JSON.stringify({ ocs_id: created.ocs_id, ocs_lastdate: created.ocs_lastdate, brand: created.brand, model: created.model }),
+      observacion: "Alta desde OCS al registrar una entrega",
+      fecha: new Date().toISOString(),
+      created_by: actor,
+    },
+  });
+  return { equipment: created, created: true };
+}

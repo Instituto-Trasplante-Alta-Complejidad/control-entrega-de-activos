@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { AlertTriangle, CheckCircle2, FileText, Loader2, Send, Upload, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, DatabaseZap, FileText, Loader2, Send, Upload, X } from "lucide-react";
 
 import { api } from "@/api/client";
 import { Button } from "@/components/ui/button";
@@ -31,7 +31,7 @@ const emptyForm = () => ({
 const isPdf = (file) => file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
 
 // Resumen de lo que se leyó del PDF y de lo que hay que revisar.
-function ExtractionSummary({ extraction, equipment }) {
+function ExtractionSummary({ extraction, equipment, onCreateFromOcs, creatingFromOcs }) {
   const notes = [];
   if (!extraction.recognized) {
     notes.push(extraction.hasText
@@ -40,7 +40,7 @@ function ExtractionSummary({ extraction, equipment }) {
   } else {
     if (extraction.missing.length > 0) notes.push(`No se encontró en el PDF: ${extraction.missing.join(", ")}.`);
     if (!equipment) {
-      notes.push(`No hay ningún equipo con el activo "${extraction.fields.equipment_asset || "—"}" ni la serie "${extraction.fields.equipment_serial || "—"}" en el inventario: elegilo a mano.`);
+      notes.push(`No hay ningún equipo con el activo "${extraction.fields.equipment_asset || "—"}" ni la serie "${extraction.fields.equipment_serial || "—"}" en el inventario. Si figura en OCS, podés darlo de alta con sus datos; si no, elegilo a mano.`);
     } else {
       if (equipment.status !== "disponible") {
         notes.push(`El equipo ${equipment.asset_number} figura como "${equipment.status}"${equipment.assigned_to ? ` (asignado a ${equipment.assigned_to})` : ""}. Al registrar la entrega pasa a asignado a esta persona.`);
@@ -64,6 +64,12 @@ function ExtractionSummary({ extraction, equipment }) {
           {notes.map((note) => <li key={note}>{note}</li>)}
         </ul>
       )}
+      {extraction.recognized && !equipment && (extraction.fields.equipment_asset || extraction.fields.equipment_serial) && (
+        <Button type="button" size="sm" variant="outline" className="mt-3 gap-2 bg-background" onClick={onCreateFromOcs} disabled={creatingFromOcs}>
+          {creatingFromOcs ? <Loader2 className="h-4 w-4 animate-spin" /> : <DatabaseZap className="h-4 w-4" />}
+          {creatingFromOcs ? "Buscando en OCS..." : `Dar de alta ${extraction.fields.equipment_asset || "el equipo"} desde OCS`}
+        </Button>
+      )}
     </div>
   );
 }
@@ -79,6 +85,7 @@ export default function NewDelivery() {
   const [markSigned, setMarkSigned] = useState(false);
   const [reading, setReading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [creatingFromOcs, setCreatingFromOcs] = useState(false);
 
   const { data: equipment = [] } = useQuery({
     queryKey: ["equipment"],
@@ -137,6 +144,27 @@ export default function NewDelivery() {
     } finally {
       setReading(false);
       if (fileInput.current) fileInput.current.value = "";
+    }
+  };
+
+  const createFromOcs = async () => {
+    setCreatingFromOcs(true);
+    try {
+      const { data } = await api.functions.invoke("createEquipmentFromOcs", {
+        asset: extraction?.fields?.equipment_asset || "",
+        serial: extraction?.fields?.equipment_serial || "",
+      });
+      setExtraction((current) => ({ ...current, equipment: data.equipment, matchedBy: "ocs" }));
+      setSelectedEquipmentId(data.equipment.id);
+      await queryClient.invalidateQueries({ queryKey: ["equipment"] });
+      toast({
+        title: data.created ? "Equipo dado de alta desde OCS" : "El equipo ya estaba en el inventario",
+        description: `${data.equipment.asset_number} — ${data.equipment.brand} ${data.equipment.model}`,
+      });
+    } catch (error) {
+      toast({ title: "No se pudo dar de alta desde OCS", description: error.message, variant: "destructive" });
+    } finally {
+      setCreatingFromOcs(false);
     }
   };
 
@@ -234,7 +262,14 @@ export default function NewDelivery() {
                 <span>Normativa corporativa de portátiles, hasta 20 MB. También podés completar todo a mano.</span>
               </button>
             )}
-            {extraction && <ExtractionSummary extraction={extraction} equipment={extraction.equipment} />}
+            {extraction && (
+              <ExtractionSummary
+                extraction={extraction}
+                equipment={extraction.equipment}
+                onCreateFromOcs={createFromOcs}
+                creatingFromOcs={creatingFromOcs}
+              />
+            )}
             {attachment && (
               <label className="flex items-center gap-2 text-sm">
                 <Checkbox checked={markSigned} onCheckedChange={(checked) => setMarkSigned(checked === true)} />

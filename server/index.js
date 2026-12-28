@@ -8,6 +8,7 @@ import helmet from "helmet";
 import multer from "multer";
 
 import { requireAdmin, requireIdentity } from "./auth.js";
+import { renderContractHtml } from "./contract-template.js";
 import { getEntityDefinition, parseFilter, parseSort, pickAllowed } from "./entity-registry.js";
 import { getInventoryInsights, getInventoryReports } from "./inventory-insights.js";
 import { isOcsSyncGloballyRunning, startOcsSync } from "./ocs-sync.js";
@@ -389,10 +390,7 @@ app.post("/api/functions/generateContractPdf", asyncRoute(async (req, res) => {
   if (!deliveryId) return res.status(400).json({ message: "deliveryId requerido" });
   const delivery = await prisma.delivery.findUnique({ where: { id: deliveryId } });
   if (!delivery) return res.status(404).json({ message: "Entrega no encontrada" });
-  const escape = (value) => String(value || "").replace(/[&<>"']/g, (character) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;",
-  })[character]);
-  res.type("html").send(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Entrega ${escape(delivery.equipment_asset)}</title><style>body{font:16px Georgia,serif;line-height:1.6;max-width:850px;margin:40px auto;padding:24px}h1{text-align:center}dl{display:grid;grid-template-columns:180px 1fr;gap:8px}dt{font-weight:bold}@media print{button{display:none}}</style></head><body><button onclick="window.print()">Imprimir / Guardar PDF</button><h1>Constancia de entrega de equipo</h1><dl><dt>Destinatario</dt><dd>${escape(delivery.recipient_name)}</dd><dt>DNI</dt><dd>${escape(delivery.recipient_dni)}</dd><dt>Fecha</dt><dd>${escape(delivery.delivery_date)}</dd><dt>Equipo</dt><dd>${escape(delivery.equipment_brand)} ${escape(delivery.equipment_model)}</dd><dt>Activo</dt><dd>${escape(delivery.equipment_asset)}</dd><dt>Serie</dt><dd>${escape(delivery.equipment_serial)}</dd></dl><p>El destinatario confirma haber recibido el equipo indicado y acepta la normativa corporativa aplicable al uso, cuidado y devolución de los activos de la organización.</p></body></html>`);
+  res.type("html").send(renderContractHtml(delivery));
 }));
 
 app.post("/api/uploads", requireAdmin, upload.single("file"), (req, res) => {

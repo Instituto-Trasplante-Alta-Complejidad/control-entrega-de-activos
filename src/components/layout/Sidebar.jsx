@@ -1,6 +1,6 @@
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { BellRing, FileBarChart, LayoutDashboard, Monitor, PackagePlus, FileText, LogOut, Printer, QrCode, Map as MapIcon } from "lucide-react";
+import { BellRing, LayoutDashboard, Monitor, PackagePlus, FileText, LogOut, Printer, QrCode, Map as MapIcon } from "lucide-react";
 import { api } from "@/api/client";
 import { withAppBasePath } from "@/lib/app-path";
 
@@ -9,8 +9,7 @@ const navItems = [
   { label: "Stock de Equipos", path: "/stock", icon: Monitor },
   { label: "Impresoras", path: "/impresoras", icon: Printer },
   { label: "Mapa", path: "/mapa", icon: MapIcon },
-  { label: "Alertas", path: "/alertas", icon: BellRing },
-  { label: "Reportes", path: "/reportes", icon: FileBarChart },
+  { label: "Alertas y reportes", path: "/alertas", icon: BellRing },
   { label: "Nueva Entrega", path: "/nueva-entrega", icon: PackagePlus },
   { label: "Contratos", path: "/contratos", icon: FileText },
   { label: "Imprimir QR", path: "/imprimir-qr", icon: QrCode },

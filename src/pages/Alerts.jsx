@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   BellRing,
@@ -28,6 +28,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import EquipmentFinder from "@/components/alerts/EquipmentFinder";
+import Reports from "@/pages/Reports";
 
 const categoryLabels = {
   ocs: "OCS",
@@ -283,6 +284,8 @@ function AlertGroups({ items, rowAccent, expandAll }) {
 }
 
 export default function Alerts() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = ["finder", "reportes"].includes(searchParams.get("tab")) ? searchParams.get("tab") : "alerts";
   const [category, setCategory] = useState("all");
   const [search, setSearch] = useState("");
   const alertsQuery = useQuery({
@@ -343,7 +346,7 @@ export default function Alerts() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold">
-            <BellRing className="h-6 w-6 text-amber-500" /> Alertas del inventario
+            <BellRing className="h-6 w-6 text-amber-500" /> Alertas y reportes
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {filtered.length === counts.total
@@ -356,10 +359,11 @@ export default function Alerts() {
         </Button>
       </div>
 
-      <Tabs defaultValue="alerts" className="space-y-5">
+      <Tabs value={tab} onValueChange={(value) => setSearchParams(value === "alerts" ? {} : { tab: value }, { replace: true })} className="space-y-5">
         <TabsList>
           <TabsTrigger value="alerts">Alertas</TabsTrigger>
           <TabsTrigger value="finder">Buscar equipos</TabsTrigger>
+          <TabsTrigger value="reportes">Reportes</TabsTrigger>
         </TabsList>
         <TabsContent value="alerts" className="space-y-5">
           <Card>
@@ -462,6 +466,9 @@ export default function Alerts() {
         </TabsContent>
         <TabsContent value="finder">
           <EquipmentFinder />
+        </TabsContent>
+        <TabsContent value="reportes">
+          <Reports embedded />
         </TabsContent>
       </Tabs>
     </div>

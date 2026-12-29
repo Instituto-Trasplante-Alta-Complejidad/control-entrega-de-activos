@@ -48,7 +48,9 @@ function EmptyReport({ children }) {
   return <div className="py-14 text-center text-sm text-muted-foreground">{children}</div>;
 }
 
-export default function Reports() {
+// embedded: se muestra como pestaña dentro de "Alertas y reportes" (sin título ni márgenes propios).
+export default function Reports({ embedded = false }) {
+  const wrapper = embedded ? "space-y-6" : "p-5 md:p-8 max-w-7xl mx-auto space-y-6";
   const reportsQuery = useQuery({
     queryKey: ["inventory-reports"],
     queryFn: async () => (await api.functions.invoke("inventoryReports")).data,
@@ -56,7 +58,7 @@ export default function Reports() {
 
   if (reportsQuery.isLoading) {
     return (
-      <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-5">
+      <div className={embedded ? "space-y-5" : "p-6 md:p-8 max-w-7xl mx-auto space-y-5"}>
         <Skeleton className="h-16 w-72" />
         <div className="grid md:grid-cols-2 gap-4"><Skeleton className="h-28" /><Skeleton className="h-28" /></div>
         <Skeleton className="h-96" />
@@ -97,11 +99,15 @@ export default function Reports() {
   };
 
   return (
-    <div className="p-5 md:p-8 max-w-7xl mx-auto space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold flex items-center gap-2"><FileBarChart className="w-6 h-6 text-primary" /> Reportes técnicos</h1>
-        <p className="text-sm text-muted-foreground mt-1">Listados listos para revisar, compartir o exportar a Excel.</p>
-      </div>
+    <div className={wrapper}>
+      {embedded ? (
+        <p className="text-sm text-muted-foreground">Listados listos para revisar, compartir o exportar a Excel.</p>
+      ) : (
+        <div>
+          <h1 className="text-2xl font-bold flex items-center gap-2"><FileBarChart className="w-6 h-6 text-primary" /> Reportes técnicos</h1>
+          <p className="text-sm text-muted-foreground mt-1">Listados listos para revisar, compartir o exportar a Excel.</p>
+        </div>
+      )}
 
       <div className="grid md:grid-cols-2 gap-4">
         <Card className="border-red-200 bg-red-50/60">

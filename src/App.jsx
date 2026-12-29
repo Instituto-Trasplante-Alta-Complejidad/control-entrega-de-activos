@@ -16,7 +16,6 @@ import EquipmentDetail from '@/pages/EquipmentDetail';
 import Printers from '@/pages/Printers';
 import Mapa from '@/pages/Mapa';
 import Alerts from '@/pages/Alerts';
-import Reports from '@/pages/Reports';
 import QrPublic from '@/pages/qr/QrPublic';
 import QrManage from '@/pages/qr/QrManage';
 import QrLabels from '@/pages/qr/QrLabels';
@@ -56,7 +55,7 @@ const AuthenticatedApp = () => {
           <Route path="/impresoras" element={<Printers />} />
           <Route path="/mapa" element={<Mapa />} />
           <Route path="/alertas" element={<Alerts />} />
-          <Route path="/reportes" element={<Reports />} />
+          <Route path="/reportes" element={<Navigate to="/alertas?tab=reportes" replace />} />
           <Route path="/nueva-entrega" element={<NewDelivery />} />
           <Route path="/contratos" element={<Contracts />} />
           <Route path="/imprimir-qr" element={<QrLabels />} />

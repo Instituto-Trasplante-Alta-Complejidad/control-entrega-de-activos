@@ -93,6 +93,8 @@ services:
       - --cookie-httponly=true
       - --cookie-samesite=lax
       - --cookie-path=/activos
+      # Sesión de 30 días, persistente (sobrevive a cerrar el navegador, también en celulares).
+      - --cookie-expire=720h
       - --proxy-prefix=/activos/oauth2
       - --redirect-url=https://apps.ad.itac.com.ar/activos/oauth2/callback
       - --oidc-issuer-url=https://apps.ad.itac.com.ar/auth/realms/itac

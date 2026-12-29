@@ -286,7 +286,24 @@ function systemDriveUsage(drives) {
   return Math.round(((total - free) / total) * 1000) / 10;
 }
 
-function normalizeOcsRecord(computerId, hardware, bios, storages, memories, drives = null) {
+// Usuario sin dominio, conservando cómo está escrito ("ITAC\\rgonnph" -> "rgonnph").
+function plainUser(value) {
+  return String(value || "").trim().split("\\").pop().split("@")[0].trim();
+}
+
+// Último usuario que inició sesión: USERID de OCS es el usuario con sesión abierta durante el
+// inventario y llega vacío si no había nadie logueado. Por eso se lee también la clave de registro
+// LogonUI\LastLoggedOnSAMUser, que OCS recolecta si está configurada en "Registro" con un nombre
+// que contenga "LastLogged" (ver docs/OCS-INTEGRATION.md).
+function lastLoggedUser(hardware, registry) {
+  const current = plainUser(hardware.USERID);
+  if (current) return current;
+  const entries = (Array.isArray(registry) ? registry : [registry]).filter(Boolean);
+  const entry = entries.find((item) => /last.?logged/i.test(String(item.NAME || "")) && String(item.REGVALUE || "").trim());
+  return plainUser(entry?.REGVALUE);
+}
+
+function normalizeOcsRecord(computerId, hardware, bios, storages, memories, drives = null, registry = null) {
   const biosEntry = firstRecord(bios);
   const storageEntry = primaryStorage(storages);
   const memoryList = Array.isArray(memories) ? memories : [];
@@ -306,7 +323,7 @@ function normalizeOcsRecord(computerId, hardware, bios, storages, memories, driv
   return {
     asset_number: assetNumber,
     type: inferType(assetNumber),
-    username: String(hardware.USERID || "").trim(),
+    username: lastLoggedUser(hardware, registry),
     brand: String(biosEntry.SMANUFACTURER || "").trim(),
     model: String(biosEntry.SMODEL || "").trim(),
     serial_number: validSerial(biosEntry.SSN),
@@ -610,11 +627,12 @@ async function performSync(prisma, log, actor) {
     // serie, disco y memoria nunca se actualizaban y no podían vincularse por número de serie.
     const candidates = [];
     await mapWithConcurrency([...byHost.values()], config.concurrency, async ({ computerId, hardware, time }) => {
-      const [biosResult, storagesResult, memoriesResult, drivesResult] = await Promise.allSettled([
+      const [biosResult, storagesResult, memoriesResult, drivesResult, registryResult] = await Promise.allSettled([
         fetchSection(config, computerId, "bios"),
         fetchSection(config, computerId, "storages"),
         fetchSection(config, computerId, "memories"),
         fetchSection(config, computerId, "drives"),
+        fetchSection(config, computerId, "registry"),
       ]);
       for (const result of [biosResult, storagesResult, memoriesResult, drivesResult]) {
         if (result.status === "rejected") recordError(counters, details, computerId, result.reason);
@@ -626,6 +644,7 @@ async function performSync(prisma, log, actor) {
         storagesResult.status === "fulfilled" ? storagesResult.value : null,
         memoriesResult.status === "fulfilled" ? memoriesResult.value : null,
         drivesResult.status === "fulfilled" ? drivesResult.value : null,
+        registryResult.status === "fulfilled" ? registryResult.value : null,
       );
       const age = reportAge(candidate.ocs_lastdate);
       candidate.ocs_is_outdated = age.hours === null || age.hours > config.warningHours;
@@ -1122,13 +1141,14 @@ export async function createEquipmentFromOcs(prisma, { asset, serial }, actor) {
   }
   if (!best) throw Object.assign(new Error("El equipo no figura en OCS"), { status: 404 });
 
-  const [bios, storages, memories, drives] = await Promise.all([
+  const [bios, storages, memories, drives, registry] = await Promise.all([
     fetchSection(config, best.computerId, "bios").catch(() => null),
     fetchSection(config, best.computerId, "storages").catch(() => null),
     fetchSection(config, best.computerId, "memories").catch(() => null),
     fetchSection(config, best.computerId, "drives").catch(() => null),
+    fetchSection(config, best.computerId, "registry").catch(() => null),
   ]);
-  const candidate = normalizeOcsRecord(best.computerId, best.hardware, bios, storages, memories, drives);
+  const candidate = normalizeOcsRecord(best.computerId, best.hardware, bios, storages, memories, drives, registry);
   const age = reportAge(candidate.ocs_lastdate);
   candidate.ocs_is_outdated = age.hours === null || age.hours > config.warningHours;
   if (candidate.storage_type === null) delete candidate.storage_type;

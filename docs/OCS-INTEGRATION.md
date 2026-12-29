@@ -87,6 +87,20 @@ Las coincidencias ambiguas se omiten y se registran como advertencias.
   que informa OCS en ese momento (`ocs_return_user`) y no se le reasigna; se asigna
   recién cuando aparece otra persona.
 
+## Último usuario
+
+`USERID` de OCS es el usuario con la sesión abierta en el momento del inventario. Si el
+inventario se hace sin nadie logueado (al encender o con la pantalla de inicio), llega vacío
+y la app conserva el valor anterior. Para tener siempre el último que inició sesión, en OCS se
+configura una clave de registro (Gestión/Configuración → Registro → Agregar):
+
+- Nombre: `LastLoggedOnUser`
+- Rama: `HKEY_LOCAL_MACHINE`
+- Clave: `SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI`
+- Valor: `LastLoggedOnSAMUser`
+
+La sincronización lee la sección `registry` y usa ese valor cuando `USERID` llega vacío.
+
 ## Año aproximado y uso de disco
 
 - **Año aprox.** (`year_estimate`): el más antiguo entre el año de la fecha del BIOS y el del

@@ -7,7 +7,7 @@ import { withAppBasePath } from "@/lib/app-path";
 const navItems = [
   { label: "Dashboard", path: "/", icon: LayoutDashboard },
   { label: "Stock de Equipos", path: "/stock", icon: Monitor },
-  { label: "Impresoras", path: "/impresoras", icon: Printer },
+  { label: "Impresoras y escáneres", path: "/impresoras", icon: Printer },
   { label: "Mapa", path: "/mapa", icon: MapIcon },
   { label: "Alertas y reportes", path: "/alertas", icon: BellRing },
   { label: "Nueva Entrega", path: "/nueva-entrega", icon: PackagePlus },

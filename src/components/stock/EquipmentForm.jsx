@@ -16,6 +16,7 @@ const TYPES = [
   { value: "tablet", label: "Tablet" },
   { value: "celular", label: "Celular" },
   { value: "cpu", label: "CPU" },
+  { value: "escaner", label: "Escáner" },
   { value: "otro", label: "Otro" },
 ];
 
@@ -86,7 +87,7 @@ async function logAudit({ user, accion, entidad_id, entidad_label, valor_anterio
   }
 }
 
-export default function EquipmentForm({ open, onClose, onSubmit, equipment }) {
+export default function EquipmentForm({ open, onClose, onSubmit, equipment, defaultType = "notebook" }) {
   const { user, canEdit } = useCurrentUser();
   const [form, setForm] = useState(INITIAL_FORM);
 
@@ -133,9 +134,9 @@ export default function EquipmentForm({ open, onClose, onSubmit, equipment }) {
         operating_system: equipment.operating_system || "",
       });
     } else {
-      setForm(INITIAL_FORM);
+      setForm({ ...INITIAL_FORM, type: defaultType });
     }
-  }, [equipment, open]);
+  }, [equipment, open, defaultType]);
 
   const handleSubmit = (e) => {
     e.preventDefault();

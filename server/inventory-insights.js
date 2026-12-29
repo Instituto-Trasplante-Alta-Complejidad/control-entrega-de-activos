@@ -146,7 +146,7 @@ export async function getInventoryInsights(prisma) {
     .filter(Boolean);
 
   const [equipment, deliveries, components, printerCount, lastSync] = await Promise.all([
-    prisma.equipment.findMany({ orderBy: { asset_number: "asc" } }),
+    prisma.equipment.findMany({ where: { NOT: { type: "escaner" } }, orderBy: { asset_number: "asc" } }),
     prisma.delivery.findMany({ orderBy: { created_date: "desc" } }),
     prisma.componentStock.findMany({ where: { NOT: { estado: "historico" } }, orderBy: { codigo: "asc" } }),
     prisma.printer.count(),
@@ -384,7 +384,7 @@ export async function getInventoryReports(prisma) {
     .split(",")
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
-  const equipment = await prisma.equipment.findMany({ orderBy: { asset_number: "asc" } });
+  const equipment = await prisma.equipment.findMany({ where: { NOT: { type: "escaner" } }, orderBy: { asset_number: "asc" } });
   const activeEquipment = equipment.filter((item) => String(item.status || "").toLowerCase() !== "baja");
 
   const ocsOver30Days = [];

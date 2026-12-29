@@ -4,6 +4,20 @@ import pg from "pg";
 const { Client } = pg;
 const OCS_ADVISORY_LOCK_KEY = 240108;
 
+// Equivalencias de sectores del AD (ver sector-map.json).
+const sectorKey = (value) => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+const SECTOR_MAP = (() => {
+  try {
+    const raw = JSON.parse(fs.readFileSync(new URL("./sector-map.json", import.meta.url), "utf8"));
+    return Object.fromEntries(Object.entries(raw).filter(([key]) => !key.startsWith("_")).map(([key, value]) => [sectorKey(key), value]));
+  } catch {
+    return {};
+  }
+})();
+const mapSector = (value) => SECTOR_MAP[sectorKey(value)] || String(value || "").trim();
+// Sector de una persona del AD: el primer campo con valor según OCS_AD_SECTOR_FIELDS.
+const adSector = (entry, config) => mapSector(config.adSectorFields.map((field) => String(entry?.[field] || "").trim()).find(Boolean));
+
 const technicalFields = [
   "asset_number",
   "type",
@@ -121,6 +135,12 @@ function ocsConfiguration() {
     // pasarían a baja enseguida). Evita dar de alta servidores, VMs o nombres temporales.
     itGroup: process.env.APP_ADMIN_GROUP || "/ARR-ITAC-IT",
     itUsers: String(process.env.OCS_IT_USERS || "").split(",").map(normalizeUser).filter(Boolean),
+    // Departamentos del AD que son Sistemas (sus usuarios cuentan como Sistemas).
+    itDepartments: String(process.env.OCS_IT_DEPARTMENTS || "RRHH/IT,Sistemas").split(",").map(sectorKey).filter(Boolean),
+    // De qué campos del AD sale el sector, en orden: el primero que tenga valor.
+    adSectorFields: String(process.env.OCS_AD_SECTOR_FIELDS || "description,department").split(",").map((field) => field.trim()).filter(Boolean),
+    // Cuentas compartidas (no son personas): no se les completa el nombre.
+    genericUserPattern: new RegExp(process.env.OCS_GENERIC_USER_PATTERN || "^argu-", "i"),
     // Directorio del AD (usuario -> nombre, departamento) que escribe ARAPP12 cada hora.
     adDirectoryFile: process.env.OCS_AD_DIRECTORY_FILE
       || (process.env.STORAGE_PATH ? `${process.env.STORAGE_PATH.replace(/\/+$/, "")}/directorio-ad.json` : ""),
@@ -262,7 +282,10 @@ function assetKey(value) {
 }
 
 function inferType(assetNumber) {
-  return normalizeKey(assetNumber).startsWith("AR2150L") ? "notebook" : "cpu";
+  const key = normalizeKey(assetNumber);
+  if (key.startsWith("AR2150L")) return "notebook";
+  if (key.startsWith("AR2150E")) return "escaner";
+  return "cpu";
 }
 
 // Año de una fecha de OCS en cualquiera de sus formatos (dd/mm/aaaa, mm/dd/aaaa, aaaa-mm-dd).
@@ -473,8 +496,13 @@ function normalizeUser(value) {
 // usuario de AD llega por Keycloak en cada ingreso y queda en app_user) y la lista OCS_IT_USERS.
 const RETURNED_MARKER = "__devuelto__";
 
-async function loadItUsers(prisma, config) {
+async function loadItUsers(prisma, config, directory = {}) {
   const users = new Set(config.itUsers);
+  // Usuarios del AD cuyo departamento es Sistemas (p. ej., "RRHH/IT").
+  for (const [user, entry] of Object.entries(directory)) {
+    const values = [entry?.department, entry?.description].map(sectorKey);
+    if (values.some((value) => config.itDepartments.includes(value))) users.add(normalizeUser(user));
+  }
   // Miembros del grupo de Sistemas en AD: ARAPP12 (unido al dominio) los escribe cada hora en este
   // archivo con "getent group"; ver docs/OCS-INTEGRATION.md. Si falta, se usan las otras fuentes.
   if (config.itUsersFile) {
@@ -509,24 +537,36 @@ async function loadDirectory(config) {
   }
 }
 
-// Nombre y sector desde el AD para un equipo asignado a un usuario que no es de Sistemas: solo se
-// completan los campos vacíos (lo cargado a mano o por contrato no se pisa).
+// Nombre y sector desde el AD para un equipo asignado a un usuario que no es de Sistemas. Se
+// completan los campos vacíos y se mantienen actualizados los que ya completó el AD; lo cargado a
+// mano o por contrato (marca *_from_ad apagada) no se toca.
 async function applyDirectory(prisma, record, candidate, status, context) {
   const { directory, itUsers, actor, details, config } = context;
   const user = normalizeUser(candidate.username);
   if (!user || status !== "asignado" || isItUser(user, itUsers)) return;
   const entry = directory[user];
   if (!entry) return;
+  const wanted = {
+    assigned_to: config.genericUserPattern.test(user) ? "" : String(entry.name || "").trim(),
+    department: adSector(entry, config),
+  };
   const changes = {};
-  if (!String(record.assigned_to || "").trim() && entry.name) changes.assigned_to = entry.name;
-  if (!String(record.department || "").trim() && entry.department) changes.department = entry.department;
-  if (Object.keys(changes).length === 0) return;
-  if (details.ad_directory.length < 1000) details.ad_directory.push({ asset: record.asset_number, user, ...changes, applied: config.adApply });
+  for (const field of ["assigned_to", "department"]) {
+    const current = String(record[field] || "").trim();
+    const ownedByAd = !current || record[`${field}_from_ad`];
+    if (ownedByAd && wanted[field] && wanted[field] !== current) {
+      changes[field] = wanted[field];
+      changes[`${field}_from_ad`] = true;
+    }
+  }
+  const visible = Object.fromEntries(Object.entries(changes).filter(([field]) => !field.endsWith("_from_ad")));
+  if (Object.keys(visible).length === 0) return;
+  if (details.ad_directory.length < 1000) details.ad_directory.push({ asset: record.asset_number, user, ...visible, applied: config.adApply });
   if (!config.adApply) return;
   await prisma.$transaction([
     prisma.equipment.update({ where: { id: record.id }, data: changes }),
     prisma.equipmentChangeLog.createMany({
-      data: Object.entries(changes).map(([field, value]) => ({
+      data: Object.entries(visible).map(([field, value]) => ({
         equipment_id: record.id,
         asset_number: record.asset_number,
         field_name: field,
@@ -553,13 +593,15 @@ function canAutoCreate(candidate, config) {
 }
 
 // Equipo nuevo: si su usuario de OCS no es de Sistemas, ya está entregado y entra como asignado.
-function creationData(candidate, itUsers = new Set(), directory = {}) {
+function creationData(candidate, itUsers = new Set(), directory = {}, config = null) {
   const data = { ...candidate };
   const deliveredTo = normalizeUser(candidate.username) && !isItUser(candidate.username, itUsers) ? candidate.username : null;
   // Equipo nuevo ya entregado: nombre y sector de la persona desde el AD.
   const person = deliveredTo ? directory[normalizeUser(deliveredTo)] : null;
-  if (person?.name) data.assigned_to = person.name;
-  if (person?.department) data.department = person.department;
+  const generic = config?.genericUserPattern?.test(normalizeUser(deliveredTo)) ?? false;
+  if (person?.name && !generic) Object.assign(data, { assigned_to: person.name, assigned_to_from_ad: true });
+  const sector = person && config ? adSector(person, config) : "";
+  if (sector) Object.assign(data, { department: sector, department_from_ad: true });
   // El último usuario solo se guarda en notebooks (en puestos fijos cambia todo el tiempo).
   if (data.type !== "notebook") delete data.username;
   return {
@@ -713,8 +755,8 @@ async function performSync(prisma, log, actor) {
     if (config.dedupeEquipment) {
       details.equipment_duplicates = await removeDuplicateEquipment(prisma, actor);
     }
-    const itUsers = await loadItUsers(prisma, config);
     const directory = await loadDirectory(config);
+    const itUsers = await loadItUsers(prisma, config, directory);
     const existingRecords = await prisma.equipment.findMany();
     const indexes = buildIndexes(existingRecords);
     const claimedEquipmentIds = new Set();
@@ -746,7 +788,7 @@ async function performSync(prisma, log, actor) {
             addToIndex(indexes.bySerial, validSerial(result.record.serial_number), result.record);
           }
         } else if (canAutoCreate(candidate, config)) {
-          const created = await prisma.equipment.create({ data: creationData(candidate, itUsers, config.adApply ? directory : {}) });
+          const created = await prisma.equipment.create({ data: creationData(candidate, itUsers, config.adApply ? directory : {}, config) });
           counters.created += 1;
           if (details.created.length < 500) {
             details.created.push({ computerId, asset: created.asset_number, serial: created.serial_number, status: created.status, user: candidate.username });
@@ -1211,8 +1253,9 @@ export async function createEquipmentFromOcs(prisma, { asset, serial }, actor) {
   candidate.ocs_is_outdated = age.hours === null || age.hours > config.warningHours;
   if (candidate.storage_type === null) delete candidate.storage_type;
 
+  const directory = await loadDirectory(config);
   const created = await prisma.equipment.create({
-    data: creationData(candidate, await loadItUsers(prisma, config), config.adApply ? await loadDirectory(config) : {}),
+    data: creationData(candidate, await loadItUsers(prisma, config, directory), config.adApply ? directory : {}, config),
   });
   await prisma.auditLog.create({
     data: {

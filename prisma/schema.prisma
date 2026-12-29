@@ -115,6 +115,8 @@ model Equipment {
   bios_date               String?
   storage_used_percent    Float?
   ip_address              String?
+  assigned_to_from_ad     Boolean              @default(false)
+  department_from_ad      Boolean              @default(false)
   qr_token                String?              @unique @default(dbgenerated("replace((gen_random_uuid())::text, '-'::text, ''::text)"))
   created_date            DateTime             @default(now())
   updated_date            DateTime             @updatedAt

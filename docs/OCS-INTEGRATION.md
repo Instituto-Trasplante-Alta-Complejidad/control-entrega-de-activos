@@ -118,10 +118,24 @@ La sincronización lee la sección `registry` y usa ese valor cuando `USERID` ll
   `department` (sector) y `physicalDeliveryOfficeName` (oficina), en `data/directorio-ad.json`.
   Usa la cuenta de máquina de ARAPP12 (keytab de SSSD + `ldapsearch` GSSAPI): sin credenciales.
 - En cada sincronización, para los equipos **asignados** cuyo usuario de OCS no es de Sistemas, se
-  completan **solo si están vacíos** "Apellido y Nombre" (`assigned_to`) y "Sector" (`department`).
-  Lo cargado a mano o por contrato no se pisa. Cada cambio queda en el historial con origen `ad`.
+  completan "Apellido y Nombre" (`assigned_to`) y "Sector" (`department`) si están vacíos, y se
+  mantienen actualizados los que ya completó el AD (`assigned_to_from_ad`, `department_from_ad`).
+  Lo cargado a mano o por contrato apaga esa marca y no se pisa. Cada cambio queda en el historial
+  con origen `ad`.
+- **Sector:** el primer campo con valor de `OCS_AD_SECTOR_FIELDS` (por defecto `description`, el campo
+  "Descripción" de la pestaña General, y si no `department`), unificado con `server/sector-map.json`
+  (por ejemplo "Medical" → "Médico", "RRHH/IT" → "Sistemas").
+- Los usuarios cuyo departamento o descripción es de Sistemas (`OCS_IT_DEPARTMENTS`, por defecto
+  "RRHH/IT,Sistemas") cuentan como Sistemas.
+- Cuentas compartidas (`OCS_GENERIC_USER_PATTERN`, por defecto `^argu-`): se completa el sector pero
+  no el nombre.
 - `OCS_AD_APPLY=false` deja la regla en previsualización: lo que se completaría queda en
   `ocs_sync_log.error_details.ad_directory`, sin escribir nada.
+
+## Escáneres
+
+Los equipos con activo `AR2150E…` son escáneres (tipo `escaner`): se muestran en "Impresoras y
+escáneres" y no cuentan en Stock, alertas, Buscar equipos ni en los totales del Dashboard.
 
 ## IP y etiquetas QR
 

@@ -247,8 +247,19 @@ app.patch("/api/entities/:entity/:id", requireAdmin, asyncRoute(async (req, res)
   }
   // Un cambio manual de estado anula la baja automática: OCS no debe "restaurar" encima.
   // (el formulario de edición reenvía el estado aunque no cambie: solo cuenta un cambio real).
+  const currentEquipment = definition.name === "Equipment"
+    && (data.status !== undefined || data.assigned_to !== undefined || data.department !== undefined)
+    ? await prisma.equipment.findUnique({ where: { id: req.params.id }, select: { status: true, assigned_to: true, department: true } })
+    : null;
+  // Nombre o sector editados a mano (o por un contrato): dejan de seguir al AD.
+  if (currentEquipment && data.assigned_to !== undefined && (data.assigned_to || "") !== (currentEquipment.assigned_to || "")) {
+    data.assigned_to_from_ad = false;
+  }
+  if (currentEquipment && data.department !== undefined && (data.department || "") !== (currentEquipment.department || "")) {
+    data.department_from_ad = false;
+  }
   if (definition.name === "Equipment" && data.status !== undefined) {
-    const current = await prisma.equipment.findUnique({ where: { id: req.params.id }, select: { status: true } });
+    const current = currentEquipment;
     if (current && current.status !== data.status) {
       data.auto_baja_previous_status = null;
       data.auto_baja_at = null;

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Escribe el directorio de usuarios del AD (usuario -> nombre completo, departamento, oficina) en la
+# Escribe el directorio de usuarios del AD (usuario -> nombre, descripción, departamento, oficina) en la
 # carpeta de datos de Activos, para completar "Apellido y Nombre" y "Sector" de los equipos.
 # Corre en ARAPP12 con su cuenta de máquina (keytab de SSSD): sin credenciales propias, solo lectura.
 set -euo pipefail
@@ -18,7 +18,7 @@ kinit -k "$PRINCIPAL"
 # Usuarios activos (sin las cuentas deshabilitadas), paginado.
 ldapsearch -LLL -o ldif-wrap=no -E pr=500/noprompt -Y GSSAPI -Q -H "$LDAP_URI" -b "$BASE_DN" \
   "(&(objectCategory=person)(objectClass=user)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))" \
-  sAMAccountName displayName department physicalDeliveryOfficeName > "$LDIF"
+  sAMAccountName displayName description department physicalDeliveryOfficeName > "$LDIF"
 
 python3 - "$LDIF" "$OUTPUT" <<'PY'
 import base64, json, os, sys, tempfile
@@ -32,6 +32,7 @@ def flush():
         users[sam] = {
             "name": entry.get("displayName", "").strip(),
             "department": entry.get("department", "").strip(),
+            "description": entry.get("description", "").strip(),
             "office": entry.get("physicalDeliveryOfficeName", "").strip(),
         }
 

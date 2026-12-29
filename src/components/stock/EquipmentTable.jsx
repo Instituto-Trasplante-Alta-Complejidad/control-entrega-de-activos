@@ -22,6 +22,7 @@ const typeMap = {
   tablet: "Tablet",
   celular: "Celular",
   cpu: "CPU",
+  escaner: "Escáner",
   otro: "Otro",
 };
 

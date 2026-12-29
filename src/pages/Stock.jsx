@@ -12,7 +12,9 @@ import EquipmentForm from "@/components/stock/EquipmentForm";
 import HardwareFilterPanel from "@/components/stock/HardwareFilterPanel";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
-export default function Stock() {
+// scope "scanners": la misma pantalla, solo con escáneres (AR2150E…), embebida en Impresoras.
+export default function Stock({ scope = "equipment", embedded = false }) {
+  const scanners = scope === "scanners";
   const { user, canEdit, canDelete } = useCurrentUser();
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState(null);
@@ -101,7 +103,8 @@ export default function Stock() {
     }
   };
 
-  const baseFiltered = equipment.filter((item) => {
+  const scopedEquipment = equipment.filter((item) => (scanners ? item.type === "escaner" : item.type !== "escaner"));
+  const baseFiltered = scopedEquipment.filter((item) => {
     const matchSearch = !search || 
       item.asset_number?.toLowerCase().includes(search.toLowerCase()) ||
       item.brand?.toLowerCase().includes(search.toLowerCase()) ||
@@ -142,11 +145,13 @@ export default function Stock() {
   };
 
   return (
-    <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6">
+    <div className={embedded ? "space-y-6" : "p-6 md:p-8 max-w-7xl mx-auto space-y-6"}>
       <div className="flex flex-col sm:flex-row justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold">Stock de Equipos</h1>
-          <p className="text-sm text-muted-foreground mt-1">{filtered.length} de {equipment.length} equipos</p>
+          {!embedded && <h1 className="text-2xl font-bold">Stock de Equipos</h1>}
+          <p className="text-sm text-muted-foreground mt-1">
+            {filtered.length} de {scopedEquipment.length} {scanners ? "escáneres" : "equipos"}
+          </p>
         </div>
         <div className="flex gap-2 self-start">
           <Button variant="outline" onClick={handleExportExcel} className="gap-2">
@@ -154,7 +159,7 @@ export default function Stock() {
           </Button>
           {canEdit && (
             <Button onClick={() => { setEditing(null); setShowForm(true); }} className="gap-2">
-              <Plus className="w-4 h-4" /> Nuevo Equipo
+              <Plus className="w-4 h-4" /> {scanners ? "Nuevo escáner" : "Nuevo Equipo"}
             </Button>
           )}
         </div>
@@ -229,6 +234,7 @@ export default function Stock() {
           onClose={() => { setShowForm(false); setEditing(null); }}
           onSubmit={handleSubmit}
           equipment={editing}
+          defaultType={scanners ? "escaner" : "notebook"}
         />
       )}
 

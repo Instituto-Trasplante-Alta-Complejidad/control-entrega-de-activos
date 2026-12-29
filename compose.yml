@@ -192,8 +192,15 @@ services:
       MIN_RAM_GB: "8"
       CRITICAL_RAM_GB: "4"
       RENEWAL_MIN_SCORE: "3"
+      # Para leer la lista de Sistemas y el directorio del AD que escribe ARAPP12.
+      STORAGE_PATH: /data/control-entrega-activos
     secrets:
       - db_app_password
+    volumes:
+      - type: bind
+        source: /srv/docker/apps/control-entrega-activos/data
+        target: /data/control-entrega-activos
+        read_only: true
     networks:
       - db-internal
       - ocs-egress

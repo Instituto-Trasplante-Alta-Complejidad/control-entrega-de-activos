@@ -19,7 +19,7 @@ const DEFAULT_SORT = { field: "asset", dir: "asc" };
 const SORTERS = {
   asset: (item) => item.asset_number || "",
   ram: (item) => ramGb(item),
-  disk: (item) => diskUsed(item),
+  disk: (item) => diskFree(item),
   year: (item) => item.year_estimate || null,
 };
 
@@ -29,6 +29,11 @@ const numberIn = (value) => {
 };
 const ramGb = (item) => numberIn(item.ram_amount);
 const diskUsed = (item) => (item.storage_used_percent === null || item.storage_used_percent === undefined ? null : Number(item.storage_used_percent));
+// Espacio libre del disco del sistema, en % (OCS informa el % ocupado).
+const diskFree = (item) => {
+  const used = diskUsed(item);
+  return used === null ? null : Math.max(0, Math.round((100 - used) * 10) / 10);
+};
 
 function FilterSelect({ label, value, onChange, options }) {
   return (
@@ -62,7 +67,7 @@ function SortHead({ label, field, sort, onSort, align = "left" }) {
   );
 }
 
-// Búsqueda de equipos por hardware con umbrales a elección (RAM, año aproximado, disco ocupado).
+// Búsqueda de equipos por hardware con umbrales a elección (RAM, año aproximado, espacio libre).
 export default function EquipmentFinder() {
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [sort, setSort] = useState(DEFAULT_SORT);
@@ -93,8 +98,8 @@ export default function EquipmentFinder() {
     }
     if (filters.years.length > 0 && !filters.years.includes(item.year_estimate)) return false;
     if (filters.disk !== ANY) {
-      const used = diskUsed(item);
-      if (used === null || used < Number(filters.disk)) return false;
+      const free = diskFree(item);
+      if (free === null || free > Number(filters.disk)) return false;
     }
     if (filters.storageType !== ANY) {
       const kind = item.storage_type || "none";
@@ -127,7 +132,7 @@ export default function EquipmentFinder() {
         column("Marca / Modelo", (row) => [row.brand, row.model].filter(Boolean).join(" "), 28),
         column("RAM", (row) => row.ram_amount, 8),
         column("Disco", (row) => [row.storage_capacity, row.storage_type].filter(Boolean).join(" "), 16),
-        column("Disco ocupado %", (row) => diskUsed(row) ?? "", 14),
+        column("Espacio libre %", (row) => diskFree(row) ?? "", 14),
         column("Año aprox.", (row) => row.year_estimate, 10),
         column("Procesador", (row) => row.processor_model, 40),
         column("Sistema operativo", (row) => row.operating_system, 28),
@@ -145,9 +150,9 @@ export default function EquipmentFinder() {
               { value: ANY, label: "Cualquiera" },
               ...[4, 8, 12, 16, 32].map((gb) => ({ value: String(gb), label: `${gb} GB o menos` })),
             ]} />
-            <FilterSelect label="Disco del sistema ocupado" value={filters.disk} onChange={set("disk")} options={[
+            <FilterSelect label="Espacio libre" value={filters.disk} onChange={set("disk")} options={[
               { value: ANY, label: "Cualquiera" },
-              ...[70, 80, 90, 95].map((percent) => ({ value: String(percent), label: `${percent} % o más` })),
+              ...[30, 20, 10, 5].map((percent) => ({ value: String(percent), label: `${percent} % o menos` })),
             ]} />
             <FilterSelect label="Tipo de disco" value={filters.storageType} onChange={set("storageType")} options={[
               { value: ANY, label: "Cualquiera" }, { value: "HDD", label: "HDD" }, { value: "SSD", label: "SSD" },
@@ -207,13 +212,13 @@ export default function EquipmentFinder() {
               <TableHead className="hidden lg:table-cell">Asignado a</TableHead>
               <SortHead label="RAM" field="ram" sort={sort} onSort={sortBy} />
               <TableHead>Disco</TableHead>
-              <SortHead label="Ocupado" field="disk" sort={sort} onSort={sortBy} align="right" />
+              <SortHead label="Espacio libre" field="disk" sort={sort} onSort={sortBy} align="right" />
               <SortHead label="Año aprox." field="year" sort={sort} onSort={sortBy} align="right" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {results.slice(0, 500).map((item) => {
-              const used = diskUsed(item);
+              const free = diskFree(item);
               return (
                 <TableRow key={item.id}>
                   <TableCell>
@@ -224,8 +229,8 @@ export default function EquipmentFinder() {
                   <TableCell className="hidden text-sm lg:table-cell">{item.assigned_to || "—"}</TableCell>
                   <TableCell className="text-sm">{item.ram_amount || "—"}</TableCell>
                   <TableCell className="text-sm">{[item.storage_capacity, item.storage_type].filter(Boolean).join(" ") || "—"}</TableCell>
-                  <TableCell className={`text-right text-sm tabular-nums ${used !== null && used >= 90 ? "font-semibold text-red-600" : ""}`}>
-                    {used === null ? "—" : `${Math.round(used)} %`}
+                  <TableCell className={`text-right text-sm tabular-nums ${free !== null && free <= 10 ? "font-semibold text-red-600" : ""}`}>
+                    {free === null ? "—" : `${Math.round(free)} %`}
                   </TableCell>
                   <TableCell className="text-right text-sm tabular-nums">{item.year_estimate || "—"}</TableCell>
                 </TableRow>

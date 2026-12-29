@@ -74,7 +74,7 @@ function DocumentActions({ delivery, isAdmin, onAttached }) {
     },
     onSuccess: () => {
       onAttached();
-      toast({ title: "PDF adjuntado", description: "El documento quedó asociado al contrato." });
+      toast({ title: "PDF adjuntado", description: "El contrato quedó registrado como firmado." });
     },
     onError: (error) => toast({ title: "No se pudo adjuntar el PDF", description: error.message, variant: "destructive" }),
   });

@@ -128,7 +128,8 @@ export default function NewDelivery() {
       const { data } = await api.functions.upload("extractDeliveryPdf", file);
       setAttachment({ file_url: data.file_url, document_name: data.document_name || file.name });
       setExtraction(data);
-      setMarkSigned(Boolean(data.signed));
+      // Un PDF subido es siempre el contrato firmado (se puede destildar).
+      setMarkSigned(true);
       const fields = data.fields || {};
       setForm((current) => ({
         ...current,
@@ -276,7 +277,7 @@ export default function NewDelivery() {
               <label className="flex items-center gap-2 text-sm">
                 <Checkbox checked={markSigned} onCheckedChange={(checked) => setMarkSigned(checked === true)} />
                 Registrar el contrato como firmado
-                {extraction?.signed && <span className="text-xs text-muted-foreground">(el PDF trae la firma de DocuSign)</span>}
+                <span className="text-xs text-muted-foreground">{extraction?.signed ? "(el PDF trae la firma de DocuSign)" : "(el PDF subido es el contrato firmado)"}</span>
               </label>
             )}
           </CardContent>

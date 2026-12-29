@@ -111,6 +111,15 @@ La sincronización lee la sección `registry` y usa ese valor cuando `USERID` ll
 - En Alertas, la pestaña "Buscar equipos" filtra por RAM, año, disco ocupado, tipo de
   disco, tipo de equipo y estado, y exporta a Excel.
 
+## IP y etiquetas QR
+
+- **IP** (`ip_address`): `hardware.IPADDR` de OCS, actualizada en cada sincronización.
+- **QR:** cada equipo tiene un código aleatorio (`qr_token`). El QR apunta a
+  `/activos/qr/<código>`, una página pública (sin login) que muestra el número de equipo y la
+  IP. Desde ahí, "Sistemas: cambiar estado" abre `/activos/qr/<código>/gestion`, que pide login
+  y permite cambiar el estado (solo `/ARR-ITAC-IT`); el cambio queda en el historial con origen
+  `qr`. Las etiquetas se imprimen desde "Imprimir QR".
+
 ## RAM
 
 Se informa la RAM instalada: la suma de los módulos (`memories`). `hardware.MEMORY`

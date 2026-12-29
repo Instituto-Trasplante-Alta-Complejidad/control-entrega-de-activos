@@ -17,6 +17,9 @@ import Printers from '@/pages/Printers';
 import Mapa from '@/pages/Mapa';
 import Alerts from '@/pages/Alerts';
 import Reports from '@/pages/Reports';
+import QrPublic from '@/pages/qr/QrPublic';
+import QrManage from '@/pages/qr/QrManage';
+import QrLabels from '@/pages/qr/QrLabels';
 import { appBasePath } from '@/lib/app-path';
 
 
@@ -43,8 +46,10 @@ const AuthenticatedApp = () => {
   return (
     <Routes>
       <Route path="/aceptar" element={<AcceptDelivery />} />
+      <Route path="/qr/:token" element={<QrPublic />} />
       <Route path="/equipo/:id" element={<EquipmentDetail />} />
       <Route element={<ProtectedRoute unauthenticatedElement={null} />}>
+        <Route path="/qr/:token/gestion" element={<QrManage />} />
         <Route element={<AppLayout />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/stock" element={<Stock />} />
@@ -54,6 +59,7 @@ const AuthenticatedApp = () => {
           <Route path="/reportes" element={<Reports />} />
           <Route path="/nueva-entrega" element={<NewDelivery />} />
           <Route path="/contratos" element={<Contracts />} />
+          <Route path="/imprimir-qr" element={<QrLabels />} />
           <Route path="/stock-componentes" element={<Navigate to="/" replace />} />
           <Route path="/historial" element={<Navigate to="/" replace />} />
         </Route>

@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { api } from "@/api/client";
 import { withoutAppBasePath } from "@/lib/app-path";
+import { isPublicQrPath } from "@/lib/qr";
 
 const AuthContext = createContext();
 const PUBLIC_PATHS = ["/aceptar"];
@@ -14,7 +15,7 @@ export const AuthProvider = ({ children }) => {
 
   const checkUserAuth = useCallback(async () => {
     const applicationPath = withoutAppBasePath(window.location.pathname);
-    if (PUBLIC_PATHS.some((path) => applicationPath.startsWith(path))) {
+    if (PUBLIC_PATHS.some((path) => applicationPath.startsWith(path)) || isPublicQrPath(applicationPath)) {
       setIsLoadingAuth(false);
       setAuthChecked(true);
       return;

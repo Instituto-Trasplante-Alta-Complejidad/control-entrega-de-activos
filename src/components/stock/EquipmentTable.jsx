@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { QrCode, Pencil, Trash2, ChevronUp, ChevronDown, ChevronsUpDown, Printer, MapPin } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
+import { qrUrl } from "@/lib/qr";
 
 const statusMap = {
   disponible: { label: "Disponible", className: "bg-green-100 text-green-700 border-green-200" },
@@ -185,7 +186,7 @@ export default function EquipmentTable({ equipment, onEdit, onDelete, highlightS
             <div className="flex flex-col items-center gap-4 py-2">
               <div id="qr-print-area" className="flex flex-col items-center gap-3 p-4 w-full">
                 <QRCodeSVG
-                  value={`${window.location.origin}/equipo/${qrItem.id}`}
+                  value={qrUrl(qrItem.qr_token)}
                   size={180}
                   level="M"
                 />

@@ -119,6 +119,9 @@ services:
       - --skip-auth-route=GET=^/activos/favicon.ico$
       - --skip-auth-route=GET=^/activos/api/public/deliveries/[^/]+/acceptance$
       - --skip-auth-route=POST=^/activos/api/public/deliveries/[^/]+/acceptance$
+      # QR pegado en cada equipo: página pública (número e IP) y su API. La gestión (/gestion) sí pide login.
+      - --skip-auth-route=GET=^/activos/qr/[a-f0-9]{32}/?$
+      - --skip-auth-route=GET=^/activos/api/public/qr/[a-f0-9]{32}$
     secrets:
       - keycloak_client_secret
       - oauth_cookie_secret

@@ -26,10 +26,11 @@ const technicalFields = [
   "year_estimate",
   "bios_date",
   "storage_used_percent",
+  "ip_address",
 ];
 
 // Campos que cambian solos en cada corrida y no cuentan como "actualizado".
-const volatileFields = new Set(["ocs_days_without_report", "storage_used_percent"]);
+const volatileFields = new Set(["ocs_days_without_report", "storage_used_percent", "ip_address"]);
 
 const auditedFields = new Set([
   "asset_number",
@@ -340,6 +341,7 @@ function normalizeOcsRecord(computerId, hardware, bios, storages, memories, driv
     year_estimate: estimateYear(hardware, biosEntry),
     bios_date: String(biosEntry.BDATE || "").trim(),
     storage_used_percent: systemDriveUsage(drives),
+    ip_address: String(hardware.IPADDR || "").trim(),
     ocs_is_outdated: age.hours === null,
     ocs_days_without_report: age.days,
   };

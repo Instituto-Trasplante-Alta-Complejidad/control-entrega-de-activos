@@ -114,6 +114,8 @@ model Equipment {
   year_estimate           Int?
   bios_date               String?
   storage_used_percent    Float?
+  ip_address              String?
+  qr_token                String?              @unique @default(dbgenerated("replace((gen_random_uuid())::text, '-'::text, ''::text)"))
   created_date            DateTime             @default(now())
   updated_date            DateTime             @updatedAt
   created_by              String?

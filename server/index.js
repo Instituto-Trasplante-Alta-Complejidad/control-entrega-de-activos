@@ -132,6 +132,18 @@ app.post("/api/public/deliveries/:id/acceptance", asyncRoute(async (req, res) =>
   return res.status(409).json({ message: "La entrega ya no está pendiente" });
 }));
 
+// QR pegado en el equipo: información mínima, sin login. El código es aleatorio por equipo.
+const QR_TOKEN = /^[a-f0-9]{32}$/;
+app.get("/api/public/qr/:token", asyncRoute(async (req, res) => {
+  if (!QR_TOKEN.test(req.params.token)) return res.status(404).json({ message: "Código no válido" });
+  const item = await prisma.equipment.findUnique({
+    where: { qr_token: req.params.token },
+    select: { asset_number: true, ip_address: true, type: true, brand: true, model: true, ocs_lastdate: true },
+  });
+  if (!item) return res.status(404).json({ message: "Equipo no encontrado" });
+  res.set("Cache-Control", "no-store").json(item);
+}));
+
 app.use("/api", requireIdentity);
 
 app.get("/api/auth/me", asyncRoute(async (req, res) => {
@@ -189,7 +201,8 @@ app.post("/api/entities/:entity", requireAdmin, asyncRoute(async (req, res) => {
     // El PDF del contrato no trae el email: es opcional en el formulario.
     data.recipient_email = typeof data.recipient_email === "string" ? data.recipient_email.trim() : "";
     // Entrega cargada con el contrato ya firmado (p. ej., PDF de DocuSign).
-    if (req.body?.mark_signed === true && data.document_url) {
+    // Un PDF adjunto al dar de alta es el contrato firmado, salvo que se destilde.
+    if (data.document_url && req.body?.mark_signed !== false) {
       data.status = "firmado";
       signedByPdf = true;
     }
@@ -417,6 +430,53 @@ app.post("/api/functions/createEquipmentFromOcs", requireAdmin, asyncRoute(async
   res.status(result.created ? 201 : 200).json(result);
 }));
 
+const QR_STATUSES = new Set(["disponible", "asignado", "en_reparacion", "baja"]);
+
+// Equipo completo a partir del código del QR (para la pantalla de gestión, con login).
+app.post("/api/functions/qrEquipment", asyncRoute(async (req, res) => {
+  const token = typeof req.body?.token === "string" ? req.body.token : "";
+  if (!QR_TOKEN.test(token)) return res.status(404).json({ message: "Código no válido" });
+  const item = await prisma.equipment.findUnique({ where: { qr_token: token } });
+  if (!item) return res.status(404).json({ message: "Equipo no encontrado" });
+  res.json(item);
+}));
+
+// Cambio de estado desde el QR (solo Sistemas). Mismas reglas que un cambio manual de estado.
+app.post("/api/functions/qrSetStatus", requireAdmin, asyncRoute(async (req, res) => {
+  const token = typeof req.body?.token === "string" ? req.body.token : "";
+  const status = typeof req.body?.status === "string" ? req.body.status : "";
+  if (!QR_TOKEN.test(token)) return res.status(404).json({ message: "Código no válido" });
+  if (!QR_STATUSES.has(status)) return res.status(400).json({ message: "Estado no válido" });
+  const item = await prisma.equipment.findUnique({ where: { qr_token: token } });
+  if (!item) return res.status(404).json({ message: "Equipo no encontrado" });
+  if (item.status === status) return res.json(item);
+
+  const [updated] = await prisma.$transaction([
+    prisma.equipment.update({
+      where: { id: item.id },
+      data: {
+        status,
+        auto_baja_previous_status: null,
+        auto_baja_at: null,
+        ...(status === "disponible" ? { ocs_return_user: "__devuelto__" } : {}),
+      },
+    }),
+    prisma.equipmentChangeLog.create({
+      data: {
+        equipment_id: item.id,
+        asset_number: item.asset_number,
+        field_name: "status",
+        old_value: item.status || "",
+        new_value: status,
+        source: "qr",
+        created_by: req.identity.email,
+        created_by_id: req.identity.subject,
+      },
+    }),
+  ]);
+  res.json(updated);
+}));
+
 app.post("/api/functions/attachDeliveryDocument", requireAdmin, asyncRoute(async (req, res) => {
   const deliveryId = typeof req.body?.deliveryId === "string" ? req.body.deliveryId : "";
   const documentUrl = typeof req.body?.document_url === "string" ? req.body.document_url : "";
@@ -428,11 +488,30 @@ app.post("/api/functions/attachDeliveryDocument", requireAdmin, asyncRoute(async
   const delivery = await prisma.delivery.findUnique({ where: { id: deliveryId } });
   if (!delivery) return res.status(404).json({ message: "Entrega no encontrada" });
 
+  // Subir el PDF del contrato significa que está firmado (salvo los aceptados en línea, que ya lo están).
+  const markSigned = delivery.status !== "aceptado" && delivery.status !== "firmado";
+  const statusAudit = markSigned ? [prisma.auditLog.create({
+    data: {
+      usuario_email: req.identity.email,
+      usuario_nombre: req.identity.name,
+      accion: "cambio_estado_contrato",
+      entidad: "Delivery",
+      entidad_id: delivery.id,
+      entidad_label: [delivery.recipient_name, delivery.equipment_asset].filter(Boolean).join(" · "),
+      valor_anterior: delivery.status || "pendiente",
+      valor_nuevo: "firmado",
+      observacion: "Contrato firmado adjuntado en PDF",
+      fecha: new Date().toISOString(),
+      created_by: req.identity.email,
+      created_by_id: req.identity.subject,
+    },
+  })] : [];
   const [updated] = await prisma.$transaction([
     prisma.delivery.update({
       where: { id: deliveryId },
-      data: { document_url: documentUrl, document_name: documentName || null },
+      data: { document_url: documentUrl, document_name: documentName || null, ...(markSigned ? { status: "firmado" } : {}) },
     }),
+    ...statusAudit,
     prisma.auditLog.create({
       data: {
         usuario_email: req.identity.email,

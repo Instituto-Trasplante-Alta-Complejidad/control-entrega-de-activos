@@ -14,9 +14,23 @@ const SECTOR_MAP = (() => {
     return {};
   }
 })();
-const mapSector = (value) => SECTOR_MAP[sectorKey(value)] || String(value || "").trim();
-// Sector de una persona del AD: el primer campo con valor según OCS_AD_SECTOR_FIELDS.
-const adSector = (entry, config) => mapSector(config.adSectorFields.map((field) => String(entry?.[field] || "").trim()).find(Boolean));
+const mapSector = (value) => {
+  const key = sectorKey(value);
+  return Object.prototype.hasOwnProperty.call(SECTOR_MAP, key) ? SECTOR_MAP[key] : String(value || "").trim();
+};
+// Sector de una persona del AD: el primer campo de OCS_AD_SECTOR_FIELDS que sea un sector. Se
+// ignoran los valores marcados como "" en sector-map.json (Employee, EXTERNAL…) y los textos largos
+// (más de 4 palabras, p. ej. descripciones de cuentas de servicio).
+const adSector = (entry, config) => {
+  for (const field of config.adSectorFields) {
+    const sector = mapSector(entry?.[field]);
+    if (sector && sector.split(/\s+/).length <= 4) return sector;
+  }
+  return "";
+};
+// Cuenta compartida (no es una persona): por nombre de usuario o por su descripción en el AD.
+const isGenericAccount = (user, entry, config) => config.genericUserPattern.test(normalizeUser(user))
+  || /generic|kiosk|cuenta (para|de servicio)/i.test(String(entry?.description || ""));
 
 const technicalFields = [
   "asset_number",
@@ -547,7 +561,7 @@ async function applyDirectory(prisma, record, candidate, status, context) {
   const entry = directory[user];
   if (!entry) return;
   const wanted = {
-    assigned_to: config.genericUserPattern.test(user) ? "" : String(entry.name || "").trim(),
+    assigned_to: isGenericAccount(user, entry, config) ? "" : String(entry.name || "").trim(),
     department: adSector(entry, config),
   };
   const changes = {};
@@ -598,7 +612,7 @@ function creationData(candidate, itUsers = new Set(), directory = {}, config = n
   const deliveredTo = normalizeUser(candidate.username) && !isItUser(candidate.username, itUsers) ? candidate.username : null;
   // Equipo nuevo ya entregado: nombre y sector de la persona desde el AD.
   const person = deliveredTo ? directory[normalizeUser(deliveredTo)] : null;
-  const generic = config?.genericUserPattern?.test(normalizeUser(deliveredTo)) ?? false;
+  const generic = config ? isGenericAccount(deliveredTo, person, config) : false;
   if (person?.name && !generic) Object.assign(data, { assigned_to: person.name, assigned_to_from_ad: true });
   const sector = person && config ? adSector(person, config) : "";
   if (sector) Object.assign(data, { department: sector, department_from_ad: true });

@@ -121,6 +121,11 @@ function ocsConfiguration() {
     // pasarían a baja enseguida). Evita dar de alta servidores, VMs o nombres temporales.
     itGroup: process.env.APP_ADMIN_GROUP || "/ARR-ITAC-IT",
     itUsers: String(process.env.OCS_IT_USERS || "").split(",").map(normalizeUser).filter(Boolean),
+    // Directorio del AD (usuario -> nombre, departamento) que escribe ARAPP12 cada hora.
+    adDirectoryFile: process.env.OCS_AD_DIRECTORY_FILE
+      || (process.env.STORAGE_PATH ? `${process.env.STORAGE_PATH.replace(/\/+$/, "")}/directorio-ad.json` : ""),
+    // false = previsualización: se registra qué nombres y sectores se completarían, sin escribirlos.
+    adApply: process.env.OCS_AD_APPLY === "true",
     itUsersFile: process.env.OCS_IT_USERS_FILE
       || (process.env.STORAGE_PATH ? `${process.env.STORAGE_PATH.replace(/\/+$/, "")}/sistemas-ad.txt` : ""),
     createNamePattern: new RegExp(process.env.OCS_CREATE_NAME_PATTERN || "^AR2150[LD]\\d+$", "i"),
@@ -494,6 +499,47 @@ async function loadItUsers(prisma, config) {
   return users;
 }
 
+async function loadDirectory(config) {
+  if (!config.adDirectoryFile) return {};
+  try {
+    return JSON.parse(await fs.promises.readFile(config.adDirectoryFile, "utf8")) || {};
+  } catch (error) {
+    if (error.code !== "ENOENT") console.error("No se pudo leer el directorio de AD:", error.message);
+    return {};
+  }
+}
+
+// Nombre y sector desde el AD para un equipo asignado a un usuario que no es de Sistemas: solo se
+// completan los campos vacíos (lo cargado a mano o por contrato no se pisa).
+async function applyDirectory(prisma, record, candidate, status, context) {
+  const { directory, itUsers, actor, details, config } = context;
+  const user = normalizeUser(candidate.username);
+  if (!user || status !== "asignado" || isItUser(user, itUsers)) return;
+  const entry = directory[user];
+  if (!entry) return;
+  const changes = {};
+  if (!String(record.assigned_to || "").trim() && entry.name) changes.assigned_to = entry.name;
+  if (!String(record.department || "").trim() && entry.department) changes.department = entry.department;
+  if (Object.keys(changes).length === 0) return;
+  if (details.ad_directory.length < 1000) details.ad_directory.push({ asset: record.asset_number, user, ...changes, applied: config.adApply });
+  if (!config.adApply) return;
+  await prisma.$transaction([
+    prisma.equipment.update({ where: { id: record.id }, data: changes }),
+    prisma.equipmentChangeLog.createMany({
+      data: Object.entries(changes).map(([field, value]) => ({
+        equipment_id: record.id,
+        asset_number: record.asset_number,
+        field_name: field,
+        old_value: String(record[field] || ""),
+        new_value: value,
+        source: "ad",
+        ocs_lastdate: candidate.ocs_lastdate,
+        created_by: actor,
+      })),
+    }),
+  ]);
+}
+
 function isItUser(user, itUsers) {
   const name = normalizeUser(user);
   return Boolean(name) && (name.startsWith("adm.") || itUsers.has(name));
@@ -507,9 +553,13 @@ function canAutoCreate(candidate, config) {
 }
 
 // Equipo nuevo: si su usuario de OCS no es de Sistemas, ya está entregado y entra como asignado.
-function creationData(candidate, itUsers = new Set()) {
+function creationData(candidate, itUsers = new Set(), directory = {}) {
   const data = { ...candidate };
   const deliveredTo = normalizeUser(candidate.username) && !isItUser(candidate.username, itUsers) ? candidate.username : null;
+  // Equipo nuevo ya entregado: nombre y sector de la persona desde el AD.
+  const person = deliveredTo ? directory[normalizeUser(deliveredTo)] : null;
+  if (person?.name) data.assigned_to = person.name;
+  if (person?.department) data.department = person.department;
   // El último usuario solo se guarda en notebooks (en puestos fijos cambia todo el tiempo).
   if (data.type !== "notebook") delete data.username;
   return {
@@ -526,15 +576,17 @@ function creationData(candidate, itUsers = new Set()) {
 
 // Asignación automática: un equipo disponible que informa un usuario que no es de Sistemas ya se
 // entregó y pasa a asignado. Tras una devolución se ignora al usuario que lo devolvió.
+// Devuelve el estado con el que queda el equipo.
 async function applyAutoAssign(prisma, record, candidate, actor, details, itUsers) {
+  const status = String(record.status || "").toLowerCase();
   const current = normalizeUser(candidate.username);
-  if (!current) return;
+  if (!current) return status;
   if (record.ocs_return_user === RETURNED_MARKER) {
     await prisma.equipment.update({ where: { id: record.id }, data: { ocs_return_user: current } });
-    return;
+    return status;
   }
-  if (String(record.status || "").toLowerCase() !== "disponible" || isItUser(current, itUsers)) return;
-  if (normalizeUser(record.ocs_return_user) === current) return;
+  if (status !== "disponible" || isItUser(current, itUsers)) return status;
+  if (normalizeUser(record.ocs_return_user) === current) return status;
   // "Apellido y Nombre" (assigned_to) es el nombre real: no se completa con el usuario de Windows,
   // que ya queda en "Usuario" (username, solo notebooks).
   const assignedTo = record.assigned_to || null;
@@ -556,6 +608,7 @@ async function applyAutoAssign(prisma, record, candidate, actor, details, itUser
   if (details.auto_assigned.length < 500) {
     details.auto_assigned.push({ asset: record.asset_number, user: current, assigned_to: assignedTo });
   }
+  return "asignado";
 }
 
 function recordError(counters, details, computerId, error) {
@@ -575,7 +628,7 @@ async function performSync(prisma, log, actor) {
     marked_outdated: 0,
     errors: 0,
   };
-  const details = { errors: [], conflicts: [], discovered: [], ocs_duplicates: [], created: [], auto_assigned: [] };
+  const details = { errors: [], conflicts: [], discovered: [], ocs_duplicates: [], created: [], auto_assigned: [], ad_directory: [] };
 
   try {
     const config = ocsConfiguration();
@@ -661,6 +714,7 @@ async function performSync(prisma, log, actor) {
       details.equipment_duplicates = await removeDuplicateEquipment(prisma, actor);
     }
     const itUsers = await loadItUsers(prisma, config);
+    const directory = await loadDirectory(config);
     const existingRecords = await prisma.equipment.findMany();
     const indexes = buildIndexes(existingRecords);
     const claimedEquipmentIds = new Set();
@@ -685,13 +739,14 @@ async function performSync(prisma, log, actor) {
             const result = await updateExisting(prisma, match.record, candidate, actor);
             if (result.updated) counters.updated += 1;
             else counters.no_changes += 1;
-            await applyAutoAssign(prisma, result.record, candidate, actor, details, itUsers);
+            const finalStatus = await applyAutoAssign(prisma, result.record, candidate, actor, details, itUsers);
+            await applyDirectory(prisma, result.record, candidate, finalStatus, { directory, itUsers, actor, details, config });
             addToIndex(indexes.byOcsId, candidate.ocs_id, result.record);
             addToIndex(indexes.byAsset, assetKey(result.record.asset_number), result.record);
             addToIndex(indexes.bySerial, validSerial(result.record.serial_number), result.record);
           }
         } else if (canAutoCreate(candidate, config)) {
-          const created = await prisma.equipment.create({ data: creationData(candidate, itUsers) });
+          const created = await prisma.equipment.create({ data: creationData(candidate, itUsers, config.adApply ? directory : {}) });
           counters.created += 1;
           if (details.created.length < 500) {
             details.created.push({ computerId, asset: created.asset_number, serial: created.serial_number, status: created.status, user: candidate.username });
@@ -1156,7 +1211,9 @@ export async function createEquipmentFromOcs(prisma, { asset, serial }, actor) {
   candidate.ocs_is_outdated = age.hours === null || age.hours > config.warningHours;
   if (candidate.storage_type === null) delete candidate.storage_type;
 
-  const created = await prisma.equipment.create({ data: creationData(candidate, await loadItUsers(prisma, config)) });
+  const created = await prisma.equipment.create({
+    data: creationData(candidate, await loadItUsers(prisma, config), config.adApply ? await loadDirectory(config) : {}),
+  });
   await prisma.auditLog.create({
     data: {
       usuario_email: actor,

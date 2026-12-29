@@ -111,6 +111,18 @@ La sincronización lee la sección `registry` y usa ese valor cuando `USERID` ll
 - En Alertas, la pestaña "Buscar equipos" filtra por RAM, año, disco ocupado, tipo de
   disco, tipo de equipo y estado, y exporta a Excel.
 
+## Nombre y sector desde el AD
+
+- ARAPP12 exporta cada hora el directorio de usuarios activos del AD con `deploy/directorio-ad.sh`
+  (mismo timer `activos-sistemas-ad`): `sAMAccountName` → `displayName` (nombre completo),
+  `department` (sector) y `physicalDeliveryOfficeName` (oficina), en `data/directorio-ad.json`.
+  Usa la cuenta de máquina de ARAPP12 (keytab de SSSD + `ldapsearch` GSSAPI): sin credenciales.
+- En cada sincronización, para los equipos **asignados** cuyo usuario de OCS no es de Sistemas, se
+  completan **solo si están vacíos** "Apellido y Nombre" (`assigned_to`) y "Sector" (`department`).
+  Lo cargado a mano o por contrato no se pisa. Cada cambio queda en el historial con origen `ad`.
+- `OCS_AD_APPLY=false` deja la regla en previsualización: lo que se completaría queda en
+  `ocs_sync_log.error_details.ad_directory`, sin escribir nada.
+
 ## IP y etiquetas QR
 
 - **IP** (`ip_address`): `hardware.IPADDR` de OCS, actualizada en cada sincronización.

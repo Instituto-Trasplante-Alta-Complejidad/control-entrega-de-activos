@@ -1,8 +1,9 @@
 [Unit]
-Description=Activos: lista de usuarios de Sistemas desde AD
+Description=Activos: usuarios de Sistemas y directorio de AD
 After=network-online.target sssd.service
 Wants=network-online.target
 
 [Service]
 Type=oneshot
 ExecStart=/opt/docker/apps/control-entrega-activos/deploy/sistemas-ad.sh
+ExecStart=/opt/docker/apps/control-entrega-activos/deploy/directorio-ad.sh

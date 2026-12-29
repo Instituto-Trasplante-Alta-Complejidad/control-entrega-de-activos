@@ -48,6 +48,8 @@ services:
       OCS_CREATE_MISSING: "true"
       OCS_BAJA_AFTER_DAYS: "60"
       OCS_DELETE_AFTER_DAYS: "365"
+      # Nombre y sector desde el AD: "false" = solo previsualización en ocs_sync_log.
+      OCS_AD_APPLY: "false"
       OCS_AUTO_SYNC: "true"
       OCS_SYNC_INTERVAL_HOURS: "1"
       OCS_RETRY_INTERVAL_MINUTES: "60"
@@ -185,6 +187,8 @@ services:
       OCS_CREATE_MISSING: "true"
       OCS_BAJA_AFTER_DAYS: "60"
       OCS_DELETE_AFTER_DAYS: "365"
+      # Nombre y sector desde el AD: "false" = solo previsualización en ocs_sync_log.
+      OCS_AD_APPLY: "false"
       MIN_RAM_GB: "8"
       CRITICAL_RAM_GB: "4"
       RENEWAL_MIN_SCORE: "3"

@@ -25,6 +25,14 @@ try {
         return undefined;
       }
     })(),
+    ad_directory: (() => {
+      try {
+        const items = JSON.parse(result.error_details || "{}").ad_directory || [];
+        return { completados: items.length, aplicados: items.filter((item) => item.applied).length };
+      } catch {
+        return undefined;
+      }
+    })(),
     lifecycle: (() => {
       try {
         const lifecycle = JSON.parse(result.error_details || "{}").lifecycle || {};

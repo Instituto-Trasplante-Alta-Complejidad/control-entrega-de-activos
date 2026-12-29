@@ -12,7 +12,7 @@ iniciarse desde el dashboard por un administrador.
 ## Datos que OCS puede actualizar
 
 - identificador OCS y hostname/activo;
-- último usuario detectado (solo en notebooks; en puestos fijos no se sincroniza);
+- último usuario detectado (notebooks y PCs);
 - marca, modelo y número de serie;
 - procesador, RAM y almacenamiento;
 - sistema operativo;

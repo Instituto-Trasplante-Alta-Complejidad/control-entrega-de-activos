@@ -446,9 +446,6 @@ function changedData(existing, candidate) {
     if (comparable(existing[field]) === comparable(value)) continue;
     // Mismo equipo escrito distinto (mayúsculas, sufijo de dominio): no reescribir el activo.
     if (field === "asset_number" && assetKey(existing[field]) === assetKey(value)) continue;
-    // El último usuario que informa OCS solo se sincroniza en notebooks; en los puestos fijos
-    // cambia todo el tiempo y no identifica a quién está asignado el equipo.
-    if (field === "username" && (data.type ?? existing.type) !== "notebook") continue;
     data[field] = value;
     if (auditedFields.has(field)) audit.push({ field, before: existing[field], after: value });
   }
@@ -616,8 +613,6 @@ function creationData(candidate, itUsers = new Set(), directory = {}, config = n
   if (person?.name && !generic) Object.assign(data, { assigned_to: person.name, assigned_to_from_ad: true });
   const sector = person && config ? adSector(person, config) : "";
   if (sector) Object.assign(data, { department: sector, department_from_ad: true });
-  // El último usuario solo se guarda en notebooks (en puestos fijos cambia todo el tiempo).
-  if (data.type !== "notebook") delete data.username;
   return {
     ...data,
     ocs_return_user: null,

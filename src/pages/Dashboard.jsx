@@ -7,7 +7,6 @@ import {
   Clock3,
   Cpu,
   Database,
-  HardDrive,
   Loader2,
   Monitor,
   PackageCheck,
@@ -71,7 +70,7 @@ function LoadingDashboard() {
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6">
       <Skeleton className="h-16 w-72" />
-      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         {Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-28" />)}
       </div>
       <div className="grid lg:grid-cols-2 gap-6">
@@ -150,7 +149,6 @@ export default function Dashboard() {
     { title: "Asignados", value: byStatus.asignado || 0, icon: CheckCircle2, color: "bg-sky-500" },
     { title: "Alertas OCS", value: ocsAlerts, icon: Database, color: "bg-amber-500" },
     { title: "Hardware a revisar", value: data.equipment?.hardwareAtRisk || 0, icon: Cpu, color: "bg-orange-500" },
-    { title: "Stock bajo", value: data.stock?.low || 0, icon: HardDrive, color: "bg-red-500" },
   ];
 
   return (
@@ -182,7 +180,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         {stats.map((stat) => <StatCard key={stat.title} {...stat} />)}
       </div>
 

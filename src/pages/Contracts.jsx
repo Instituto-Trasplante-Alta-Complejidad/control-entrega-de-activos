@@ -95,14 +95,6 @@ function DocumentActions({ delivery, isAdmin, onAttached }) {
 
   return (
     <>
-      {delivery.document_url && (
-        <Button asChild variant="ghost" size="sm" className="h-8 gap-1 text-xs">
-          <a href={delivery.document_url} target="_blank" rel="noopener noreferrer" title={delivery.document_name || "PDF de la entrega"}>
-            <FileText className="h-3.5 w-3.5 text-red-600" />
-            <span className="hidden sm:inline">Ver PDF</span>
-          </a>
-        </Button>
-      )}
       {isAdmin && (
         <>
           <input
@@ -391,18 +383,30 @@ export default function Contracts() {
                       isAdmin={isAdmin}
                       onAttached={() => queryClient.invalidateQueries({ queryKey: ["deliveries"] })}
                     />
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-8 gap-1 text-xs"
-                      onClick={() => handleOpen(delivery.id)}
-                      disabled={Boolean(downloading)}
-                    >
-                      {downloading === delivery.id
-                        ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        : <FileText className="h-3.5 w-3.5" />}
-                      <span className="hidden sm:inline">Ver contrato</span>
-                    </Button>
+                    {delivery.document_url ? (
+                      // Contrato subido (p. ej., firmado por DocuSign): se abre el PDF original tal cual
+                      // se subió, con sus firmas. El servidor guarda el archivo sin modificarlo.
+                      <Button asChild variant="ghost" size="sm" className="h-8 gap-1 text-xs">
+                        <a href={delivery.document_url} target="_blank" rel="noopener noreferrer" title={delivery.document_name || "Contrato firmado"}>
+                          <FileText className="h-3.5 w-3.5 text-red-600" />
+                          <span className="hidden sm:inline">Ver contrato firmado</span>
+                        </a>
+                      </Button>
+                    ) : (
+                      // Sin PDF subido: se genera la normativa en blanco para imprimir y firmar.
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 gap-1 text-xs"
+                        onClick={() => handleOpen(delivery.id)}
+                        disabled={Boolean(downloading)}
+                      >
+                        {downloading === delivery.id
+                          ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          : <FileText className="h-3.5 w-3.5" />}
+                        <span className="hidden sm:inline">Generar contrato</span>
+                      </Button>
+                    )}
                   </TableCell>
                 </TableRow>
               );

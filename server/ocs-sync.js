@@ -512,7 +512,6 @@ function creationData(candidate, itUsers = new Set()) {
   if (data.type !== "notebook") delete data.username;
   return {
     ...data,
-    ...(deliveredTo ? { assigned_to: deliveredTo } : {}),
     ocs_return_user: null,
     asset_number: candidate.asset_number || `OCS-${candidate.ocs_id}`,
     type: candidate.type || "cpu",
@@ -534,9 +533,11 @@ async function applyAutoAssign(prisma, record, candidate, actor, details, itUser
   }
   if (String(record.status || "").toLowerCase() !== "disponible" || isItUser(current, itUsers)) return;
   if (normalizeUser(record.ocs_return_user) === current) return;
-  const assignedTo = record.assigned_to || candidate.username;
+  // "Apellido y Nombre" (assigned_to) es el nombre real: no se completa con el usuario de Windows,
+  // que ya queda en "Usuario" (username, solo notebooks).
+  const assignedTo = record.assigned_to || null;
   await prisma.$transaction([
-    prisma.equipment.update({ where: { id: record.id }, data: { status: "asignado", assigned_to: assignedTo, ocs_return_user: null } }),
+    prisma.equipment.update({ where: { id: record.id }, data: { status: "asignado", ocs_return_user: null } }),
     prisma.equipmentChangeLog.create({
       data: {
         equipment_id: record.id,
